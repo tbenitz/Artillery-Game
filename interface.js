@@ -39,7 +39,7 @@ export function message(s,ms=2100){
 export function help(){
  show('How to play',`<p>Choose your position, then take one shot. The dotted arc uses the live wind and terrain. A <em>green landing ring</em> predicts a direct hit. Adjust the power slider or elevation to bring the ring onto your target.</p>
  <div class="controlgrid">${[
- ['Drive & steer','W A S D'],['Orbit camera','Drag'],['Aim at ground','Click'],['Aim manually','Right drag'],['Aim & elevate','Arrows'],['Fine aim','Shift + arrows'],['Adjust power','+ / −'],['Fire at set power','Space'],['Choose equipment','Q / E'],['Switch before driving','Tab'],['Zoom','Wheel'],['Change view','C'],['Tactical map','M'],['Recover · 7 energy','F'],['Self-repair · 1 turn','R'],['Skip turn','Enter'],['Pause','Esc'],['Shot replay','P']
+ ['Drive & steer','W A S D'],['Orbit camera','Drag'],['Aim at ground','Click'],['Aim manually','Right drag'],['Aim & elevate','Arrows'],['Fine aim','Shift + arrows'],['Adjust power','+ / −'],['Fire at set power','Space'],['Choose equipment','Q / E'],['Switch before driving','Tab'],['Zoom','Wheel'],['Change view','C'],['Tactical map','M'],['Recover · 7 energy','F'],['Self-repair · 1 turn','R'],['Skip turn or flight','Enter'],['Pause','Esc'],['Shot replay','P']
  ].map(([cmd,k])=>`<div>${cmd}<kbd>${k}</kbd></div>`).join('')}</div>
  <p>Click the ammunition name to see all 30 abilities. Click the tank status to inspect damaged parts. On touchscreens use the drive pad, tap the field to aim, and drag to orbit.</p>
  <div class="actions">${button('close','Got it',true)}</div>`,'wide')

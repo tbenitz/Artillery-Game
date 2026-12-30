@@ -29,7 +29,7 @@ The service worker attempts to cache the game on the first successful HTTPS visi
 | C, M | Change camera, expand minimap |
 | P | Replay the previous projectile path |
 | R, F | Use a self-repair capsule, recover |
-| Enter, Esc | Skip turn, pause |
+| Enter, Esc | Skip turn or fast-forward flight, pause |
 
 ## Modes
 
@@ -40,6 +40,6 @@ Classic, Team Tank Battle, King of the Hill, Fortress Siege, Island Showdown, Mo
 - The fictional physics model uses fixed 90 Hz integration and short swept substeps with shared collision checks for prediction, AI search and flight. It uses simplified vehicle bounds, mass, traction, slope and impulse response. It is not a real-world firing simulator.
 - Craters and mounds modify the same triangulated heightfield used by movement and projectiles. Modular scenery breaks into limited, persistent debris. The landscape cannot represent fully excavated tunnels or arbitrary overhangs.
 - The 20 machines combine custom hulls, running gear, launchers and fittings. Three machined components were generated with [BOB](https://github.com/Bndrwe/bob) and packed into the model source. Cameras include a gunner view, overhead, chase, free orbit, side, drone, and cinematic follow and impact shots. Replay shows the projectile path over the current field.
-- WebGL 2 renders the scene using Three.js. High and Ultra optionally use a WebGPU presentation pass for bloom, sun shafts, motion blur and shockwave distortion on hardware adapters. Medium is the default. Adaptive resolution caps pixel counts and selects Low for known software renderers. No particular frame rate is guaranteed.
+- WebGL 2 renders the scene using Three.js. High and Ultra optionally use a WebGPU presentation pass for bloom, sun shafts, motion blur and shockwave distortion on hardware adapters. Medium is the default. Adaptive resolution caps pixel counts and selects Low for known software renderers. When frames take over 450 ms, adaptive mode can fast-forward an ongoing shot after launch. Press Enter during flight to do this manually. All simulation steps still run. No particular frame rate is guaranteed.
 - Graphics use a sky panorama, procedural material detail, dynamic shadows and contact shading. The game uses a custom physics engine, procedural geometry, compressed photos, instanced vegetation and pooled particles. It does not include a photorealistic cinematic renderer, full rigid-body fracture simulation, network multiplayer or a server.
 - The game is self-contained. See [Three.js license](lib/THREE-LICENSE), [Barlow font license](fonts/OFL.txt) and [Poly Haven photo credits](textures/credits.txt).

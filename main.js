@@ -91,6 +91,21 @@ function events(type,p){
  if(type==='impact'&&p.destroyed>1)message(p.destroyed+' objects destroyed',1250);
  if(type==='impact'&&p.p.id===12)message('Repair capsule deployed',1100)
 }
+// Resolve the same 90 Hz simulation without waiting for presentation frames.
+// Always stop at the next decision, even when the new player is an AI.
+function skipFlight(){
+ if(!m||m.rt||view.replay||!['flying','settling'].includes(m.phase))return;
+ const turn=m.turn;
+ for(let i=0;i<2200&&m.turn===turn&&m.phase!=='done';i++){
+  view.props.update(step);
+  m.tick(step,[0,0]);
+  let shot=m.shots[0];
+  if(shot&&!(i%3))view.record.push(view.ghost.position.clone().set(shot.x,shot.y,shot.z))
+ }
+ view.fx.update(4);
+ view.waves.forEach(w=>w.t=1);view.shake=0;view.light.intensity=0;
+ view.snap=true;view.dirty=true;acc=0;lastHUD=-1;
+}
 function frame(now){
  let raw=Math.max(0,(now-last)/1000);
  if(screen==='home'&&raw<.032){requestAnimationFrame(frame);return}
@@ -98,13 +113,16 @@ function frame(now){
  if(view&&!loading&&(!dialog||dialog==='garage')&&!document.hidden){
   try{
    let dt=Math.min(.18,raw);clock+=dt;
-   if(screen==='play'&&!view.replay){
+   if(screen==='play'&&m.c.adaptive&&raw>.45&&m.phase==='flying'&&m.shots[0]?.t>.65){
+    skipFlight();dt=0
+   }
+   if(screen==='play'&&!view.replay&&m.phase!=='done'){
     acc+=dt*(!m.c.cinema&&!m.rt&&m.phase!=='ready'?1.65:1);
     while(acc>=step){input(step);view.props.update(step);m.tick(step,[(keys.KeyW?1:0)-(keys.KeyS?1:0),(keys.KeyD?1:0)-(keys.KeyA?1:0)]);acc-=step}
    }
    view.draw(dt);
    if(m&&clock-lastHUD>.045){hud();lastHUD=clock}
-   if(m&&screen==='play'&&!view.replay)sound.motor(m.active.speed,m.active.mass);
+   if(m&&screen==='play'&&!view.replay&&!dialog)sound.motor(m.active.speed,m.active.mass);
    if(preferences.adaptive&&screen==='play'&&clock>.38){
     frameTotal+=raw;frameCount++;
     if(frameCount>=(frameTotal/frameCount>.080?6:42)){
@@ -316,7 +334,7 @@ function hud(){
  let ready=m.human&&!view.replay;
  $('power').disabled=!ready;$('fire').disabled=!ready||u.cooldown>0||u.flipped;
  markup('fire',u.cooldown>0?u.cooldown.toFixed(1)+'s':ready?'Fire<small>Space</small>':'Wait');
- markup('extras',(m.mode===11?button('physics','Sandbox'):'')+(view.record.length>2&&m.phase==='ready'?button('replay','Replay · P'):'')+(m.rt?'':button('pass','End turn')));
+ markup('extras',(m.mode===11?button('physics','Sandbox'):'')+(view.record.length>2&&m.phase==='ready'?button('replay','Replay · P'):'')+(m.rt||view.replay?'':m.phase==='ready'?(u.cpu?'':button('pass','End turn')):button('pass','Skip flight')));
  let alert=u.flipped?'Rolled over · F to recover':u.flood?'Deep water · F to recover':u.stall>.3?'Blocked · F to recover':u.paint?'Painted · aim guide disabled':u.shield?'Shield active':u.drain?'Energy drained':'';
  let hint=`<kbd>WASD</kbd> Drive &nbsp; <kbd>↑ ↓</kbd> Elevate &nbsp; <kbd>← →</kbd> Aim &nbsp; <kbd>Q E</kbd> Equipment &nbsp; <kbd>C</kbd> View`;
  markup('prompt',view.replay?'Slow motion &nbsp; · &nbsp; P to exit':m.phase==='flying'?a.name+' &nbsp; / &nbsp; In flight':m.phase==='settling'?'Resolving impact':u.cpu?'Opponent calculating…':alert||hint);
@@ -375,6 +393,7 @@ function cycleAbility(n){
  do{u.ability=(u.ability+n+abilities.length)%abilities.length}while(!m.has(u,u.ability))
 }
 function replay(){
+ sound.motor(0,1);
  if(view.replay){view.replay=null;view.ghost.visible=false;view.snap=true;return}
  if(m.phase!=='ready'||m.shots.length||!view.startReplay()){message('Finish a shot first');return}
  close()
@@ -419,6 +438,7 @@ function action(a){
  if(a==='cam'){view.cam=(view.cam+1)%cameras.length;view.zoom=1;view.yaw=0;view.pan.set(0,0,0);view.pitch=.29;message(cameras[view.cam]+' camera',1100);return}
  if(a==='map'){$('mini').classList.toggle('large');return}
  if(a==='replay'){replay();return}
+ if(a==='pass'&&m.phase!=='ready'){skipFlight();return}
  if(!m.human||view.replay)return;
  let u=m.active;
  if(a==='pass')m.pass();
