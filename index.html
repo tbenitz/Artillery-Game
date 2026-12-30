@@ -38,7 +38,7 @@
  <div id="landing" hidden></div><div id="scope" hidden></div>
  <div class="topgroup"><button class="sq" title="Pause (Esc)" data-do="pause"><span data-icon="pause"></span></button><div class="glass" id="objective"></div></div>
  <div id="round" class="glass"></div>
- <div id="rightgroup"><button class="sq" title="Cycle camera (C)" data-do="cam"><span data-icon="cam"></span></button><button class="sq" title="Tactical map (M)" data-do="map"><span data-icon="map"></span></button><button class="sq" data-do="help" title="Controls"><span data-icon="help"></span></button></div>
+ <div id="rightgroup"><button id="replayBtn" class="sq" data-do="replay" title="Replay (P)" hidden><span data-icon="replay"></span></button><button class="sq" title="Cycle camera (C)" data-do="cam"><span data-icon="cam"></span></button><button class="sq" title="Tactical map (M)" data-do="map"><span data-icon="map"></span></button><button class="sq" data-do="help" title="Controls"><span data-icon="help"></span></button></div>
  <button id="mini" data-do="map" title="Expand map (M)"><canvas width="360" height="360" id="radar"></canvas></button>
  <div id="wind" class="glass"></div>
  <div id="touch"></div>
@@ -55,7 +55,7 @@
   </div>
   <div id="extras"></div>
  </div>
- <div id="prompt"></div>
+ <div id="prompt"></div><section id="tactics" class="glass" hidden></section>
 </div>
 <div id="edit" hidden></div>
 <div id="overlay" hidden><section id="dialog" role="dialog" aria-modal="true"></section></div>

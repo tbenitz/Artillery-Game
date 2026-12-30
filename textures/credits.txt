@@ -1,4 +1,4 @@
-Terrain and sky photographs adapted from Poly Haven, CC0 1.0
+Textures and model renders adapted from Poly Haven, CC0 1.0
 https://polyhaven.com/license
 https://creativecommons.org/publicdomain/zero/1.0/
 
@@ -14,5 +14,19 @@ https://polyhaven.com/a/rock_face_03
 sky.jpg   Kloofendal 48d Partly Cloudy (Pure Sky) by Greg Zaal and Jarod Guest
 https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
 
-The terrain maps are compressed diffuse images. The sky uses a resized
+The terrain maps are compressed diffuse and normal images. The sky uses a resized
 tone-mapped panorama. All landscape geometry and shaders are generated in-game.
+
+fir.webp   Fir Sapling Medium by Rob Tuytel and Rico Cilliers
+https://polyhaven.com/a/fir_sapling_medium
+
+tussock.webp   Grass Medium 01 by Rob Tuytel and Rico Cilliers
+https://polyhaven.com/a/grass_medium_01
+
+meadow.webp and meadow_normal.webp   Grass Ground by Charlotte Baglioni
+https://polyhaven.com/a/grass_ground
+
+scree.webp   Stony Dirt Path by eye-candy.xyz
+https://polyhaven.com/a/stony_dirt_path
+
+The conifer and grass textures are transparent renders of the original 3D models.

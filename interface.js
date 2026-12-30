@@ -1,6 +1,7 @@
 
 export const $=id=>document.getElementById(id);
 export const icons={
+ replay:'M3 4v6h6M3 10A9 9 0 1 1 5 18M10 8l6 4-6 4z',
  left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',chevs:'M5 5l7 7-7 7M12 5l7 7-7 7',
  target:'M12 1v6M12 17v6M1 12h6M17 12h6 M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M13 12a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
  sliders:'M3 5h5m5 0h8M3 12h11m5 0h2M3 19h2m5 0h11M8 3h5v4H8zM14 10h5v4h-5zM5 17h5v4H5z',
@@ -39,8 +40,10 @@ export function message(s,ms=2100){
 export function help(){
  show('How to play',`<p>Choose your position, then take one shot. The dotted arc uses the live wind and terrain. A <em>green landing ring</em> predicts a direct hit. Adjust the power slider or elevation to bring the ring onto your target.</p>
  <div class="controlgrid">${[
- ['Drive & steer','W A S D'],['Orbit camera','Drag'],['Aim at ground','Click'],['Aim manually','Right drag'],['Aim & elevate','Arrows'],['Fine aim','Shift + arrows'],['Adjust power','+ / −'],['Fire at set power','Space'],['Choose equipment','Q / E'],['Switch before driving','Tab'],['Zoom','Wheel'],['Change view','C'],['Tactical map','M'],['Recover · 7 energy','F'],['Self-repair · 1 turn','R'],['Skip turn or flight','Enter'],['Pause','Esc'],['Shot replay','P']
+ ['Drive & steer','W A S D'],['Orbit camera','Drag'],['Aim at ground','Click'],['Aim manually','Right drag'],['Aim & elevate','Arrows'],['Fine aim','Shift + arrows'],['Adjust power','+ / −'],['Fire at set power','Space'],['Choose equipment','Q / E'],['Switch before driving','Tab'],['Zoom','Wheel'],['Change view','C'],['Tactical map','M'],['Build defenses','B'],['Place wall','Click / WASD'],['Dodge incoming shot','A / D'],['Brace for impact','Space'],['Manual lift · 7 drive','F'],['Self-repair · 1 turn','R'],['Skip turn or flight','Enter'],['Pause','Esc'],['Shot replay','P']
  ].map(([cmd,k])=>`<div>${cmd}<kbd>${k}</kbd></div>`).join('')}</div>
+ <p>Build once per turn using drive energy. Green panels can be placed. Red panels are blocked. Space deploys the project and leaves your shot available. Clear rubble to open a path, or fire over your wall.</p>
+ <p>When an incoming shot threatens you, dodge along a clear arrow or brace to reduce damage. Recovery lifts or steadies a stranded tank before its turn starts. Use R to restore health.</p>
  <p>Click the ammunition name to see all 30 abilities. Click the tank status to inspect damaged parts. On touchscreens use the drive pad, tap the field to aim, and drag to orbit.</p>
  <div class="actions">${button('close','Got it',true)}</div>`,'wide')
 }
@@ -107,6 +110,12 @@ export class Sound{
   this.gain.gain.setTargetAtTime(Math.min(.13,v*.02),c.currentTime,.11)
  }
  play(type){
+  if(type==='incoming'){this.note(580,850,.24,.18);this.note(580,850,.24,.18,.3)}
+  if(type==='lift'){this.note(88,230,.79,.19);this.note(500,220,1.55,.22,.09,true)}
+  if(type==='restored'){this.note(390,720,.21,.12)}
+  if(type==='response'||type==='build'){this.note(135,44,.4,.33);this.note(2360,250,.52,.45,.04,true)}
+  if(type==='intercept'){this.note(1260,74,.45,.26);this.note(6000,780,.4,.64,0,true)}
+  if(type==='collapse'){this.note(94,31,.54,.19);this.note(1060,87,.84,.49,.04,true);this.note(1770,245,.4,.25,.26,true)}
   if(type==='click'){this.note(660,300,.095,.1);this.note(4000,900,.09,.1,0,true)}
   if(type==='turn'){this.note(390,560,.17,.085);this.note(690,670,.26,.075,.09)}
   if(type==='fire'){this.note(180,34,.55,.7);this.note(8200,100,.9,.99,0,true);this.note(1200,150,1.4,.38,.18,true)}

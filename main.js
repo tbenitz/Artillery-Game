@@ -1,3 +1,4 @@
+import {projects} from './tactics.js';
 
 import {View,startRenderer,cameras,hex} from './view.js';
 import {vehicles} from './vehicles.js';
@@ -85,25 +86,34 @@ function events(type,p){
  if(type==='message')message(p);
  if(type==='turn'&&m){
   $('mini').classList.remove('large');keys={};
-  if([1,4].includes(m.c.versus))message((p.team?teams[p.team]:crew())+' takes control',1800)
+  if(!p.recovery&&[1,4].includes(m.c.versus))message((p.team?teams[p.team]:crew())+' takes control',1800)
  }
+ if(type==='incoming'||type==='lift'){
+  $('mini').classList.remove('large');$('notice').hidden=true;keys={};mouse=null;lastHUD=-1
+ }
+ if(type==='restored'&&!p.cpu)message(p.cooldown?'Recovered · Reloading':'Recovered · Ready to fire',1200);
+ if(type==='intercept')message(p.guard.name+' · Projectile intercepted',1450);
+ if(type==='cover')message(p.name+' · Wall absorbed blast',1250);
  if(type==='end')finish(p);
  if(type==='impact'&&p.destroyed>1)message(p.destroyed+' objects destroyed',1250);
  if(type==='impact'&&p.p.id===12)message('Repair capsule deployed',1100)
 }
 // Resolve the same 90 Hz simulation without waiting for presentation frames.
 // Always stop at the next decision, even when the new player is an AI.
-function skipFlight(){
- if(!m||m.rt||view.replay||!['flying','settling'].includes(m.phase))return;
+function skipFlight(adaptive=false){
+ if(!m||m.rt||view.replay||m.responding||m.threat?.v.evade||!['flying','settling'].includes(m.phase))return;
  const turn=m.turn;
- for(let i=0;i<2200&&m.turn===turn&&m.phase!=='done';i++){
+ for(let i=0;i<2200&&m.turn===turn&&m.phase!=='done'&&!m.responding&&!m.threat?.v.evade;i++){
   view.props.update(step);
   m.tick(step,[0,0]);
+  if(adaptive&&m.phase==='settling')break;
   let shot=m.shots[0];
   if(shot&&!(i%3))view.record.push(view.ghost.position.clone().set(shot.x,shot.y,shot.z))
  }
- view.fx.update(4);
- view.waves.forEach(w=>w.t=1);view.shake=0;view.light.intensity=0;
+ if(!adaptive){
+  view.fx.update(4);
+  view.waves.forEach(w=>w.t=1);view.shake=0;view.light.intensity=0
+ }
  view.snap=true;view.dirty=true;acc=0;lastHUD=-1;
 }
 function frame(now){
@@ -113,12 +123,17 @@ function frame(now){
  if(view&&!loading&&(!dialog||dialog==='garage')&&!document.hidden){
   try{
    let dt=Math.min(.18,raw);clock+=dt;
-   if(screen==='play'&&m.c.adaptive&&raw>.45&&m.phase==='flying'&&m.shots[0]?.t>.65){
-    skipFlight();dt=0
+   if(screen==='play'&&m.c.adaptive&&raw>.45&&m.phase==='flying'&&!m.threat?.live&&m.shots[0]?.t>.65){
+    skipFlight(true);dt=0
    }
    if(screen==='play'&&!view.replay&&m.phase!=='done'){
-    acc+=dt*(!m.c.cinema&&!m.rt&&m.phase!=='ready'?1.65:1);
-    while(acc>=step){input(step);view.props.update(step);m.tick(step,[(keys.KeyW?1:0)-(keys.KeyS?1:0),(keys.KeyD?1:0)-(keys.KeyA?1:0)]);acc-=step}
+    acc+=dt*(!m.c.cinema&&!m.rt&&['flying','settling'].includes(m.phase)&&!m.threat?.live?1.65:1);
+    while(acc>=step){
+     input(step);
+     view.props.update(step*(m.responding ? .075 : m.threat?.v.evade ? .37 : 1));
+     m.tick(step,view.planning?[0,0]:[(keys.KeyW?1:0)-(keys.KeyS?1:0),(keys.KeyD?1:0)-(keys.KeyA?1:0)]);
+     acc-=step
+    }
    }
    view.draw(dt);
    if(m&&clock-lastHUD>.045){hud();lastHUD=clock}
@@ -301,7 +316,7 @@ function labels(){
   let s=title+(tag?`<b>${tag}</b>`:'');
   if(el.innerHTML!==s)el.innerHTML=s
  };
- for(let v of m.live)if((screen==='editor'||v!==u||view.cam===1||view.cam===5)&&!m.fieldAt(v,11)){
+ for(let v of m.live)if(!m.threat?.live&&(screen==='editor'||v!==u||view.cam===1||view.cam===5)&&!m.fieldAt(v,11)){
   let a=v.boss?' · '+Math.ceil(v.armor.reduce((s,x)=>s+x,0))+' armor':'';
   label(v,3.4*v.scale,v.name,colors[v.team],v.hp+' HP'+a)
  }
@@ -309,6 +324,42 @@ function labels(){
  if(view.zone.visible)label(view.zone.position,3.9,m.mode===6?'Cup '+(m.cups+1):'Control zone',0xffbd42);
  for(let j=used;j<view.labels.length;j++)view.labels[j].hidden=true
 }
+
+const jobs=Object.keys(projects);
+function setPlanner(open){
+ keys={};mouse=null;
+ view.planning=open?{kind:'wall',face:m.active.aim,angle:m.active.aim,range:6}:null;
+ view.yaw=0;view.dirty=true;$('mini').classList.remove('large');lastHUD=-1;
+}
+function defenses(){
+ let t=m.threat,u=m.active,r=u.recovery,p=view.planning;
+ if(p&&(!m.human||view.replay)){setPlanner(false);p=null}
+ let el=$('tactics'),show=!!(p||r||t?.live)&&!view.replay;
+ el.hidden=!show;
+ for(let s of ['console','prompt','touch'])$(s).hidden=show;
+ if(!show)return;
+ el.className='glass '+(p?'draft':r?'rescue':'danger');
+ const meter='<div class="meter"><i id="remaining"></i></div>';
+ if(p){
+  let spec=projects[p.kind],plan=m.blueprint(p.kind,p.angle,p.range),count=plan.panels.filter(s=>s.valid).length;
+  let opts=jobs.map((k,i)=>`<button class="flat" data-do="job-${k}" aria-pressed="${p.kind===k}"><span>${projects[k].name}</span><small>${m.free?'Free':projects[k].cost+' drive'}</small></button>`).join('');
+  let help=plan.reason||(p.kind==='wall'?'Click ground or use WASD to place · '+count+' / 3 panels clear':spec.help);
+  markup('tactics',`<div class="projectgrid">${opts}</div><div class="projectline"><div><strong>${m.free?'Free builds':Math.floor(u.energy)+' drive left'}</strong> ${help}</div>${button('build','Cancel')}${button('deploy','Deploy · Space',true,plan.ok?'':'disabled')}</div>`);
+  return
+ }
+ if(r){
+  let q=r.elapsed/r.duration,label=!r.relocate?'Stabilizing gun':q<.23?'Attaching cables':q<.6?r.flipped?'Righting hull':'Lifting clear':q<.93?'Lowering onto terrain':'Securing tracks';
+  markup('tactics',`<div class="cue">${icon('wrench')} ${r.manual?'Recovery': 'Auto recovery'} <span>${label}</span></div>${meter}`);
+  $('remaining').style.width=(100*q)+'%';return
+ }
+ const dodge=(k,text)=>button('react-'+k,text,false,t.v.flipped||t[k].length<11?'disabled title="Lane blocked"':'');
+ let name=t.v.name+' · '+t.v.hp+' HP';
+ let choices=dodge('left','← Dodge · A')+button('react-brace','Brace · Space',true)+dodge('right','Dodge · D →')+button('react-wait','Hold · Enter');
+ markup('tactics',`<div class="cue">${icon('target')} ${t.choice?({left:'Dodging left',right:'Dodging right',brace:'Braced · 62% less damage',wait:'Holding position'})[t.choice]:'Incoming'} <span>${name}</span><b id="seconds"></b></div>${t.choice?'':meter+'<div class="reactgrid">'+choices+'</div>'}`);
+ if(!t.choice){$('remaining').style.width=100*t.time/t.total+'%';$('seconds').textContent=t.time.toFixed(1)+'s'}
+}
+
+
 function hud(){
  labels();if(screen!=='play')return;
  let point=view.mark.visible&&view.prediction?view.project(view.prediction):null;
@@ -317,12 +368,16 @@ function hud(){
   $('landing').style.left=point.x+'px';$('landing').style.top=point.y+'px';
   $('landing').style.color=view.prediction.hit?.s?'#81ff9a':'#ffca63'
  }
- $('scope').hidden=view.cam!==2||m.phase!=='ready'||!!view.replay;
+ defenses();
+ $('scope').hidden=!!view.planning||!!m.active.recovery||view.cam!==2||m.phase!=='ready'||!!view.replay;
  let u=m.active,c=m.c,a=abilities[u.ability],col=hex(colors[u.team]),turn=u.team?teams[u.team]:crew();
+ if(m.threat?.live){
+  let team=m.threat.v.team;turn=team?teams[team]:crew();col=hex(colors[team]);
+ }
  $('battle').style.setProperty('--c',col);
  let extra=m.mode===8?'Wave '+m.wave+' / 5':m.mode===6?'Cup '+(m.cups+1)+' / 3  ·  '+m.data.shots+' shots':[2,7].includes(m.mode)?m.score.slice(0,m.sides).map((s,i)=>teams[i]+' '+s).join('  /  '):'';
  markup('objective',`<b>${modes[m.mode][0]}</b>${modes[m.mode][1]}${extra?'<br><span class="accent">'+extra+'</span>':''}`);
- let phase=view.replay?'Replay':m.rt?'Live':m.phase==='flying'?'In flight':m.phase==='settling'?'Impact':m.phase==='done'?'Complete':u.cpu?'AI turn':[1,4].includes(m.c.versus)?'Local turn':'Your turn';
+ let phase=view.replay?'Replay':u.recovery?'Recovering':view.planning?'Build':m.threat?.live?'Defending':m.rt?'Live':m.phase==='flying'?'In flight':m.phase==='settling'?'Impact':m.phase==='done'?'Complete':u.cpu?'AI turn':[1,4].includes(m.c.versus)?'Local turn':'Your turn';
  markup('round',`<b>${turn} &nbsp; / &nbsp; ${phase}</b><small>${m.rt?'Real-time':'Turn '+pad(m.turn)} &nbsp; · &nbsp; ${c.timer?Math.ceil(m.timer)+'s':cameras[view.cam]}</small>`);
  let rel=Math.atan2(m.wind.x,-m.wind.z)-(view.cam===1?0:u.aim+view.yaw);
  markup('wind',`<span style="transform:rotate(${rel}rad)">${icon('up')}</span><b>Wind ${Math.hypot(m.wind.x,m.wind.z).toFixed(1)}</b>`);
@@ -334,14 +389,29 @@ function hud(){
  let ready=m.human&&!view.replay;
  $('power').disabled=!ready;$('fire').disabled=!ready||u.cooldown>0||u.flipped;
  markup('fire',u.cooldown>0?u.cooldown.toFixed(1)+'s':ready?'Fire<small>Space</small>':'Wait');
- markup('extras',(m.mode===11?button('physics','Sandbox'):'')+(view.record.length>2&&m.phase==='ready'?button('replay','Replay · P'):'')+(m.rt||view.replay?'':m.phase==='ready'?(u.cpu?'':button('pass','End turn')):button('pass','Skip flight')));
- let alert=u.flipped?'Rolled over · F to recover':u.flood?'Deep water · F to recover':u.stall>.3?'Blocked · F to recover':u.paint?'Painted · aim guide disabled':u.shield?'Shield active':u.drain?'Energy drained':'';
+ let tools=m.mode===11?button('physics','Sandbox'):'';
+ if(ready){
+  tools+=button('build',u.built&&m.rt?'Build · '+Math.ceil(u.built)+'s':u.built?'Built':'Build · B',false,u.built?'disabled':'');
+  if(!m.rt&&m.mode!==11)tools+=button('pass','End turn')
+ }else if(!m.rt&&!view.replay&&['settling','flying'].includes(m.phase))tools=button('pass','Skip flight');
+ markup('extras',tools);
+ $('replayBtn').hidden=!(view.replay||view.record.length>2&&ready&&!view.planning);
+ let blockedByWall=view.track.visible&&view.prediction?.hit?.type==='wall'&&view.prediction.hit.team===u.team;
+ let alert=blockedByWall?'Wall in the way · Raise elevation or move to the side':u.onRubble?'Rubble · reduced traction · B to clear':u.intercept?'Interceptor armed':u.flipped?'Rolled over · F to recover':u.flood?'Deep water · F to recover':u.stall>.3?'Blocked · F to recover':u.paint?'Painted · aim guide disabled':u.shield?'Shield active':u.drain?'Energy drained':'';
  let hint=`<kbd>WASD</kbd> Drive &nbsp; <kbd>↑ ↓</kbd> Elevate &nbsp; <kbd>← →</kbd> Aim &nbsp; <kbd>Q E</kbd> Equipment &nbsp; <kbd>C</kbd> View`;
  markup('prompt',view.replay?'Slow motion &nbsp; · &nbsp; P to exit':m.phase==='flying'?a.name+' &nbsp; / &nbsp; In flight':m.phase==='settling'?'Resolving impact':u.cpu?'Opponent calculating…':alert||hint);
  view.radar()
 }
 function input(dt){
  if(!m.human)return;
+ if(view.planning){
+  let p=view.planning;
+  if(p.kind==='wall'){
+   p.angle+=dt*1.85*((keys.ArrowRight||keys.KeyD?1:0)-(keys.ArrowLeft||keys.KeyA?1:0));
+   p.range=clamp(p.range+dt*8*((keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)),5,16)
+  }
+  return
+ }
  let u=m.active,fine=keys.ShiftLeft||keys.ShiftRight,rate=(fine?3:26)*D*(.56+.0044*u.parts[6])*dt;
  u.aim+=((keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0))*rate;
  u.el=clamp(u.el+((keys.ArrowUp?1:0)-(keys.ArrowDown?1:0))*rate,2*D,83*D);
@@ -437,6 +507,17 @@ function action(a){
  if(a==='extend'){m.timer+=30;m.extended=true;close();return}
  if(a==='cam'){view.cam=(view.cam+1)%cameras.length;view.zoom=1;view.yaw=0;view.pan.set(0,0,0);view.pitch=.29;message(cameras[view.cam]+' camera',1100);return}
  if(a==='map'){$('mini').classList.toggle('large');return}
+ if(a.startsWith('react-')){if(m.responding)m.respond(a.slice(6));keys={};lastHUD=-1;return}
+ if(a==='build'&&m.human&&!view.replay){
+  if(!view.planning&&m.active.built){message(m.rt?'Defenses recharging':'One build per turn');return}
+  setPlanner(!view.planning);return
+ }
+ if(view.planning){
+  let p=view.planning;
+  if(a.startsWith('job-')&&projects[a.slice(4)])p.kind=a.slice(4);
+  if(a==='deploy'&&m.build(p.kind,p.angle,p.range))setPlanner(false);
+  lastHUD=-1;return
+ }
  if(a==='replay'){replay();return}
  if(a==='pass'&&m.phase!=='ready'){skipFlight();return}
  if(!m.human||view.replay)return;
@@ -470,18 +551,29 @@ document.addEventListener('click',e=>{
 });
 $('power').oninput=()=>{if(m?.human)m.active.power=num('power')};
 $('power').onchange=()=>$('power').blur();
-const shortcuts={Space:'fire',KeyQ:'backammo',KeyE:'nextammo',Tab:'cycle',KeyC:'cam',KeyM:'map',Enter:'pass',KeyF:'recover',KeyR:'repair',KeyP:'replay',KeyG:'arsenal'};
+const shortcuts={KeyB:'build',Space:'fire',KeyQ:'backammo',KeyE:'nextammo',Tab:'cycle',KeyC:'cam',KeyM:'map',Enter:'pass',KeyF:'recover',KeyR:'repair',KeyP:'replay',KeyG:'arsenal'};
 window.addEventListener('keydown',e=>{
  if(loading)return;
  if(e.code==='Escape'){
   if(dialog==='end')return;
-  if(dialog)close();else if(view.replay)replay();else if(screen==='play')pause();else if(screen==='editor')home();
+  if(dialog)close();else if(view.planning)setPlanner(false);else if(view.replay)replay();else if(screen==='play')pause();else if(screen==='editor')home();
   return
  }
  if(dialog||screen!=='play')return;
  if(shortcuts[e.code]||e.code.startsWith('Arrow'))e.preventDefault();
  if(e.repeat)return;
  sound.unlock();keys[e.code]=true;
+ if(m.responding){
+  let choice=({KeyA:'left',ArrowLeft:'left',KeyD:'right',ArrowRight:'right',Space:'brace',Enter:'wait'})[e.code];
+  if(choice)action('react-'+choice);
+  return
+ }
+ if(view.planning){
+  if(['Enter','Space'].includes(e.code))action('deploy');
+  else if(e.code==='KeyB')setPlanner(false);
+  else if(/^Digit[1-4]$/.test(e.code))action('job-'+jobs[+e.code[5]-1]);
+  return
+ }
  if(shortcuts[e.code])action(shortcuts[e.code])
 });
 window.addEventListener('keyup',e=>keys[e.code]=false);
@@ -505,6 +597,7 @@ canvas.onpointermove=e=>{
  if(!mouse||dialog||loading)return;
  let dx=e.clientX-mouse.x,dy=e.clientY-mouse.y;mouse.drag+=Math.abs(dx)+Math.abs(dy);mouse.x=e.clientX;mouse.y=e.clientY;
  if(screen==='home'){view.demoAngle-=dx*.007;return}
+ if(view.planning){view.yaw-=dx*.006;return}
  if(mouse.aim&&m.human){
   m.active.aim+=dx*.0026;m.active.el=clamp(m.active.el-dy*.0026,2*D,83*D);return
  }
@@ -521,6 +614,13 @@ canvas.onpointerup=e=>{
  let p=view.pick(e.clientX,e.clientY);
  if(screen==='editor'){if(p)editAt(p);return}
  if(!m.human||view.replay)return;
+ if(view.planning){
+  if(p){
+   view.planning.angle=bearing(m.active,p);
+   view.planning.range=clamp(dist(m.active,p),5,16)
+  }
+  return
+ }
  let nearest=m.live.find(v=>{
   let loc=view.project(v,2.7);return loc&&Math.hypot(e.clientX-loc.x,e.clientY-loc.y)<33&&v!==m.active
  });

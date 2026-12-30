@@ -1,3 +1,4 @@
+import {Support} from './support.js';
 import {Finish} from './finish.js';
 import * as T from './lib/three.js';
 import {makeLandscape} from './landscape.js';
@@ -78,6 +79,15 @@ export class View{
   if(saved?.zone&&c.mode===2)c.customZone={...saved.zone};
   this.match=new Match(c,this.land,this.props,vehicles,spawns,(type,p)=>{this.event(type,p);onEvent(type,p)});
   let m=this.match;
+  this.support=new Support(this);
+  this.lastDebris=-1;
+  this.props.onDebris=(x,y,z,energy)=>{
+   this.support.dust(x,y,z,energy);
+   this.mapDirty=true;
+   if(energy>.55&&this.time-this.lastDebris>.16){
+    this.lastDebris=this.time;onEvent('collapse',{x,y,z,energy})
+   }
+  };
   if(saved?.zone&&(c.mode===2||mode==='editor'))m.zone={...saved.zone};
   this.cam=mode==='editor'?1:0;
   this.track=new T.InstancedMesh(new T.SphereGeometry(1,6,4),basic(0xffe2a5),350);
@@ -101,7 +111,24 @@ export class View{
   this.camera.aspect=innerWidth/innerHeight;this.camera.updateProjectionMatrix()
  }
  event(type,p){
-  if(type==='turn'){this.yaw=0;this.pan.set(0,0,0);this.impact=null;this.dirty=true;this.pitch=.29}
+  if(type==='turn'){this.planning=null;this.yaw=0;this.pan.set(0,0,0);this.impact=null;this.dirty=true;this.pitch=.29}
+  if(type==='lift'||type==='incoming'){
+   this.planning=null;this.snap=true;this.dirty=true;this.impact=null
+  }
+  if(type==='restored'){this.dirty=true;this.yaw=0}
+  if(type==='build'){
+   this.dirty=true;this.mapDirty=true;
+   for(let panel of p.plan.panels)if(panel.valid)this.support.dust(panel.x,panel.y,panel.z,1.1)
+  }
+  if(type==='intercept'){
+   this.record.push(vec(p.x,p.y,p.z));this.impact=vec(p.x,p.y,p.z);
+   this.burst(p,3.3,0x66ecff,false,80);
+   let v=p.guard;
+   for(let j=0;j<28;j++){
+    let t=j/28;
+    this.fx.add(v.x+(p.x-v.x)*t,v.y+2+(p.y-v.y-2)*t,v.z+(p.z-v.z)*t,0,0,0,0x70edff,.38,.36,0,.1,.1)
+   }
+  }
   if(type==='fire'){
    this.record=[vec(p.x,p.y,p.z)];this.shake=.24;this.impact=null;
    this.burst(p,1.8,abilities[p.id].color,false,16)
@@ -110,6 +137,7 @@ export class View{
   if(type==='impact'){
    let a=abilities[p.p.id];this.impact=vec(p.p.x,p.p.y,p.p.z);this.record.push(this.impact.clone());
    this.shake=.52;this.burst(p.p,a.radius*.65,p.wet?0x87e6ff:a.color,p.wet,84+this.c.quality*30);
+   if(a.damage&&!p.wet)this.support.dust(p.p.x,p.p.y,p.p.z,1.9);
    this.dirty=true;this.mapDirty=true
   }
   if(type==='wreck')this.burst(p,5,0xff6925,false,76);
@@ -133,6 +161,10 @@ export class View{
   let model=makeVehicle(u.id,colors[u.team],u.kit.paint,u.kit.camo,this.props.floor);
   model.root.scale.setScalar(u.scale);this.scene.add(model.root);
   model.shield=mesh(new T.SphereGeometry(3.5,22,12),basic(0x5af1ff,.19),model.root);model.shield.position.y=1.3;
+  model.screen=circle(3.95,0x7af5ff,model.root,.7,.085);
+  model.screen.position.y=.18;
+  model.dome=mesh(new T.IcosahedronGeometry(3.93,1),basic(0x78dfff,.23),model.root);
+  model.dome.material.wireframe=true;model.dome.position.y=.9;
   if(u.boss){
    model.armor=[];for(let i=0;i<3;i++){let a=mesh(new T.CylinderGeometry(2.48,2.58,.82,8,1,true,i*tau/3,tau/3-.09),new T.MeshStandardMaterial({color:0x36638a,metalness:.67,roughness:.26,side:T.DoubleSide}),model.root);a.position.y=1.2;model.armor.push(a)}
   }
@@ -144,8 +176,10 @@ export class View{
   for(let u of m.units){
    let model=this.models.get(u)||this.unit(u);unitPosition(model.root,u);
    model.root.rotation.set(u.pitch,-u.heading,u.roll,'YXZ');
-   model.root.visible=!(u===m.active&&this.cam===2&&m.phase==='ready')&&(!u.drone||u.hp>0);
-   model.shield.visible=u.shield>0||u.paint>0;model.shield.material.color.setHex(u.shield?0x5af1ff:0xfaff26);
+   model.root.visible=!(u===m.active&&this.cam===2&&m.phase==='ready'&&!this.planning&&!u.recovery)&&(!u.drone||u.hp>0);
+   model.screen.visible=model.dome.visible=!!u.intercept&&u.hp>0;
+   if(u.intercept)model.dome.rotation.y=this.time*.2;
+   model.shield.visible=u.shield>0||u.paint>0||u.brace===true;model.shield.material.color.setHex(u.brace?0xffbf49:u.shield?0x5af1ff:0xfaff26);
    if(u.boss)model.armor.forEach((a,i)=>{a.visible=u.armor[i]>0;a.rotation.y=-this.time*.36});
    if(u.drone)model.halo.rotation.x=-Math.PI/2+sin(this.time)*.5;
    model.update({turret:angle(u.aim-u.heading),elevation:u.el,recoil:u.recoil,travel:u.travel,speed:u.speed,health:u.hp/u.maxHp,deploy:u.deploy,repair:u.repair,parts:u.parts,lights:u.kit.lights!==false,time:this.time},dt);
@@ -203,7 +237,7 @@ export class View{
  }
  guide(){
   const m=this.match,u=m.active;
-  this.track.visible=this.mark.visible=!!(m.human&&this.c.guide&&!u.paint&&this.mode==='play'&&!this.replay);
+  this.track.visible=this.mark.visible=!!(m.human&&this.c.guide&&!u.paint&&this.mode==='play'&&!this.replay&&!this.planning);
   if(!this.track.visible)return;
   let key=[u.x,u.z,u.y,u.power,u.el,u.aim,u.ability,this.c.guide,m.turn].join();
   let full=this.c.guide===2;
@@ -222,6 +256,33 @@ export class View{
  startReplay(){
   if(this.record.length<3)return false;
   this.replay={t:0,pts:this.record.slice()};return true
+ }
+ recoveryAngle(u,r,range){
+  // Choose one clear camera orbit at pickup. Holding it fixed through the
+  // swing keeps the camera from switching sides as the cables rotate.
+  const preferred=u.heading+1.3;
+  let best=preferred,score=Infinity;
+  for(let k=0;k<16;k++){
+   let a=preferred+(k%2?-1:1)*Math.ceil(k/2)*tau/16,penalty=k*.04;
+   for(let origin of [r.start,r.end]){
+    const dx=-sin(a),dz=cos(a);
+    for(let p of this.props.items){
+     const x=p.x-origin.x,z=p.z-origin.z,d=x*dx+z*dz;
+     if(d<1||d>range+2)continue;
+     const tree=['tree','oak','fir','palm'].includes(p.type);
+     const radius=tree?2.65*p.scale:hypot(p.w,p.d);
+     let margin=radius+1.85*u.scale-abs(x*dz-z*dx);
+     if(margin>0&&p.y+p.h>origin.y+u.scale*(.5+4*d/range))penalty+=margin
+    }
+    for(let d=2;d<range;d+=1.6){
+     let h=this.land.height(origin.x+dx*d,origin.z+dz*d);
+     if(h>origin.y+u.scale*(.4+4*d/range))penalty+=3
+    }
+   }
+   if(penalty<score){best=a;score=penalty}
+   if(score<.3)break
+  }
+  return best
  }
  cameraStep(dt){
   let cam=this.camera,eye=vec(),look=vec(),rate=7,fov=53,xoff=0;
@@ -260,7 +321,23 @@ export class View{
     eye.copy(look).add(vec(-sin(this.yaw)*r,r*(.54+this.pitch),cos(this.yaw)*r))
    }
    let shot=m.shots[0],impact=this.impact;
-   if(this.replay){
+   let response=m.threat,plan=this.planning;
+   if(u.recovery){
+    let r=u.recovery,q=clamp(r.elapsed/r.duration,0,1);
+    let h=(r.relocate?15:12.5)*u.scale;
+    r.cameraAngle??=this.recoveryAngle(u,r,h);
+    let a=r.cameraAngle+.16*(q-.5);
+    eye.set(u.x-sin(a)*h,u.y+8.75*u.scale,u.z+cos(a)*h);
+    look.set(u.x,u.y+3.35*u.scale,u.z);fov=49;rate=16
+   }else if(response?.live){
+    let v=response.v,a=response.angle;
+    eye.set(v.x-sin(a)*14,v.y+18,v.z+cos(a)*14);
+    look.set(v.x,v.y-.9,v.z);rate=11;fov=60
+   }else if(plan){
+    let a=plan.face+this.yaw;
+    eye.set(u.x-sin(a)*13,u.y+21,u.z+cos(a)*13);
+    look.set(u.x+sin(a)*1.8,u.y,u.z-cos(a)*1.8);rate=8;fov=58
+   }else if(this.replay){
     let re=this.replay;re.t+=dt;let k=min(re.pts.length-1,re.t*re.pts.length/5);
     let pt=re.pts[Math.floor(k)].clone().lerp(re.pts[min(re.pts.length-1,Math.ceil(k))],k%1);
     this.ghost.visible=true;this.ghost.position.copy(pt);look.copy(pt);eye.copy(pt).add(vec(10*cos(re.t*.63),5,10*sin(re.t*.63)));rate=14;
@@ -270,15 +347,17 @@ export class View{
     eye.copy(look).add(vec(-sin(a)*8+cos(a)*3,4.7-clamp(shot.vy*.12,-6,5.5),cos(a)*8+sin(a)*3));
     look.add(vec(sin(a)*1.7,clamp(shot.vy*.075,-3,3),-cos(a)*1.7));rate=13
    }else if(this.c.cinema&&impact&&m.phase==='settling'){
-    look.copy(impact);let a=u.aim-.66+max(0,1.75-m.settle)*.27;
-    eye.copy(look).add(vec(-sin(a)*15,9,cos(a)*15));rate=6
+    look.copy(impact);let a=u.aim-.66+max(0,2.25-m.settle)*.27;
+    eye.copy(look).add(vec(-sin(a)*20,12,cos(a)*20));rate=6
    }
   }
   let k=this.snap?1:1-exp(-dt*rate);this.snap=false;
   cam.position.lerp(eye,k);this.center.lerp(look,k);
   if(this.mode!=='home'){
-   if((this.cam===1||this.cam===5)&&this.c.theme===10)cam.position.y=min(cam.position.y,48);
-   if(this.cam===1&&this.c.theme===10)fov=2*Math.atan(this.c.size*.55*this.zoom/cam.position.y)/D;
+   if((this.cam===1||this.cam===5)&&this.c.theme===10&&!this.match.active.recovery&&!this.planning&&!this.match.threat?.live){
+    cam.position.y=min(cam.position.y,48);
+    if(this.cam===1)fov=2*Math.atan(this.c.size*.55*this.zoom/cam.position.y)/D
+   }
    cam.position.y=max(cam.position.y,this.land.height(cam.position.x,cam.position.z)+1.25,this.land.water+.6)
   }
   this.shake*=exp(-dt*8);if(this.shake>.008)cam.position.y+=(random()-.5)*this.shake;
@@ -292,7 +371,7 @@ export class View{
   if(this.mode==='home'){
    this.demo.update({turret:-.12+.055*sin(this.time*.22),elevation:.145+.028*sin(this.time*.35),time:this.time,lights:this.c.kit.lights!==false},dt)
   }else{
-   this.drawUnits(dt);this.drawFields();this.drawShots(dt);this.guide()
+   this.support.update(dt);this.drawUnits(dt);this.drawFields();this.drawShots(dt);this.guide()
   }
   this.cameraStep(dt);this.land.update(dt,this.camera,this.time);if(this.mode!=='play')this.props.update(dt);this.fx.update(dt);
   for(let i=this.waves.length-1;i>=0;i--){
@@ -335,11 +414,18 @@ export class View{
    let f=clamp(46+h*2+(h-this.land.height(x-2,z-1))*7,24,111);
    ctx.fillStyle=h<this.land.water?'#235671':'rgb('+f+','+(f+15)+','+(f+11)+')';ctx.fillRect(i,j,2,2)
   }
-  for(let p of this.props.items){ctx.fillStyle=p.type==='bridge'?'#caae7d':'#101c20a0';ctx.fillRect(p.x/s+89,p.z/s+89,2,2)}
+  for(let p of this.props.items){
+   if(p.gone||p.hp<=0)continue;
+   if(p.type==='bridge'||p.type==='span'||p.type==='wall'||p.fragment){
+    ctx.save();ctx.translate(90+p.x/s,90+p.z/s);ctx.rotate(-p.yaw);
+    ctx.fillStyle=p.type==='wall'?hex(colors[p.team]||0xf2b74d):p.type==='bridge'||p.type==='span'?'#caae7d':p.walk?'#ae9479':'#ec8050';
+    let w=max(1,p.w/s),d=max(1,p.d/s);ctx.fillRect(-w,-d,w*2,d*2);ctx.restore()
+   }else{ctx.fillStyle='#101c20a0';ctx.fillRect(p.x/s+89,p.z/s+89,2,2)}
+  }
   this.mapDirty=false
  }
  radar(){
-  if(this.mapDirty)this.buildMap();
+  if(this.mapDirty&&(!this.mapTime||this.time-this.mapTime>.27)){this.buildMap();this.mapTime=this.time}
   let ctx=$('radar').getContext('2d'),w=360/this.c.size,m=this.match,u=m.active;
   ctx.drawImage(this.map,0,0,360,360);ctx.save();ctx.translate(180,180);
   ctx.lineWidth=1;ctx.strokeStyle='#ffffff19';
@@ -349,6 +435,8 @@ export class View{
   for(let f of m.forts)if(f.hp>0)dot(f,13,hex(colors[f.team]),true);
   ctx.beginPath();ctx.moveTo(u.x*w,u.z*w);ctx.lineTo(u.x*w+sin(u.aim)*430,u.z*w-cos(u.aim)*430);ctx.strokeStyle='#fff9';ctx.lineWidth=2;ctx.stroke();
   for(let v of m.live){dot(v,10,'#061217');dot(v,8,hex(colors[v.team]));if(v===u)dot(v,13,'#fff',true)}
+  if(this.planning)for(let p of m.blueprint(this.planning.kind,this.planning.angle,this.planning.range).panels)dot(p,4,p.valid?'#78ffc5':'#ff6a57');
+  if(m.threat?.live)dot(m.threat.impact,m.threat.radius*w,'#ff9963',true);
   for(let p of m.shots)dot(p,5,'#ffda8b');
   if(this.mark.visible&&this.prediction)dot(this.prediction,9,'#fff',true);
   ctx.restore()

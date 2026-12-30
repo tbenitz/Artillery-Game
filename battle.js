@@ -1,3 +1,4 @@
+import {recover,recoverStep,construct,layout,intercept,screen as wallScreen,planResponse,responseStep,respond,evadeStep} from './tactics.js';
 // All dimensions, energies and tuning values are fictional game units.
 export const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)), D=Math.PI/180, tau=Math.PI*2;
 export function random(seed){let a=seed|0;return ()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t^=t+Math.imul(t^t>>>7,61|t);return ((t^t>>>14)>>>0)/4294967296}}
@@ -130,7 +131,11 @@ export class Match {
  get live(){return this.units.filter(u=>u.hp>0)}
  get friends(){return this.live.filter(u=>u.team===this.team)}
  get free(){return this.mode===11||this.mode===6}
- get human(){return !this.active.cpu&&this.phase==='ready'}
+ get human(){return !this.active.cpu&&!this.active.recovery&&this.phase==='ready'}
+ get responding(){return !!(this.threat?.live&&!this.threat.choice&&this.phase==='flying')}
+ respond(choice){return respond(this,choice)}
+ blueprint(kind,a,r){return layout(this,this.active,kind,a,r)}
+ build(kind,a,r){return construct(this,kind,a,r,colors[this.team])}
  has(u,i){
   if(this.mode===8&&!u.team&&i>=12&&i>=12+(this.wave-1)*5)return false;
   return !i||this.free||u.ammo[i]>0
@@ -153,10 +158,10 @@ export class Match {
  begin(){
   let f=this.friends;
   if(!f.length)return;
-  this.phase='ready';this.timer=this.c.timer||0;this.extended=false;
+  this.phase='ready';this.threat=null;this.timer=this.c.timer||0;this.extended=false;
   let u=this.active=f[this.mode===11?0:(this.round-1)%f.length];
   for(let v of f){
-   v.energy=v.capacity*(.66+.0034*v.parts[5])*(v.drain?.52:1);v.deploy=0;
+   v.built=0;v.spentResponse=false;v.brace=false;v.energy=v.capacity*(.66+.0034*v.parts[5])*(v.drain?.52:1);v.deploy=0;
    for(let k of ['shield','paint','boost','drain'])v[k]=max(0,v[k]-1)
   }
   this.locked=false;this.select(u);this.aiTime=0;this.plan=null;
@@ -170,7 +175,8 @@ export class Match {
    u.power=clamp(Math.round((sqrt(this.g*dist(u,t)*1.04)-13)/.59)-4,18,97);
    u.aimed=true
   }
-  if(!this.has(u,u.ability))u.ability=0
+  if(!this.has(u,u.ability))u.ability=0;
+  if((this.turn>1||u.flipped||u.stall>.3)&&!this.rt)recover(this,u)
  }
  cycle(){
   let f=this.friends;if(this.human&&f.length>1&&!this.locked){this.select(f[(f.indexOf(this.active)+1)%f.length]);this.emit('turn',this.active)}
@@ -222,6 +228,8 @@ export class Match {
   if(v.hp<=0||n<=0||this.mode===7||this.mode===6)return;
   if(v.boss&&v.armor[side]>0){let block=min(v.armor[side],n*.85);v.armor[side]-=block;n-=block}
   if(v.shield)n*=.35;
+  if(v.brace)n*=.38;
+  if(n>=7)v.jolted=true;
   n=max(1,Math.round(n*(1-(v.kit.defense||0)*.045)*(1+(100-v.parts[0])*.001)));
   v.hp=max(0,v.hp-n);let k=1+Math.floor(this.rand()*6);
   v.parts[0]=max(0,v.parts[0]-n*.52);v.parts[k]=max(0,v.parts[k]-n*1.4);
@@ -232,24 +240,22 @@ export class Match {
   }
  }
  repair(u){let n=min(48,u.maxHp-u.hp);u.hp+=n;u.parts=fresh();u.repair=1;u.flipped=0;this.emit('damage',{unit:u,n:-n})}
- rescue(u,free=false){
-  if(!free&&u.energy<7)return;
-  for(let i=0;i<24;i++){
-   let x=u.x+sin(i*2.4)*(4+i*.45),z=u.z+cos(i*2.4)*(4+i*.45),h=this.floor(u,x,z);
-   if(abs(x)>this.limit||abs(z)>this.limit||h<this.land.water-.5||this.props.blocked(x,z,1.7)||this.live.some(v=>v!==u&&hypot(x-v.x,z-v.z)<5))continue;
-   u.x=x;u.z=z;u.y=h;u.vx=u.vz=u.vy=u.flipped=u.roll=0;u.energy=free?u.energy:max(0,u.energy-7);u.stall=0;this.emit('message','Recovery winch engaged');return
-  }
- }
+ rescue(u,free=false){return recover(this,u,!free)}
  move(u,dt,throttle=0,steer=0){
+  if(u.recovery){recoverStep(this,u,dt);return}
+  if(u.evade){evadeStep(this,u,dt);return}
+  if(this.rt&&u.built)u.built=max(0,u.built-dt);
   if(u.drone){u.x=sin(this.t*.54+u.drone*2.1)*this.c.size*.23;u.heading=cos(this.t*.54+u.drone*2.1)>0?Math.PI/2:-Math.PI/2;u.y=this.land.height(u.x,u.z)+3.3+sin(this.t*2)*.7;return}
   u.recoil=max(0,u.recoil-dt*2.8);u.repair=max(0,u.repair-dt*.7);
-  u.deploy=clamp(u.deploy+dt*((this.active===u&&this.phase==='flying'||u.recoil>0)?4:-3),0,1);
+  u.deploy=clamp(u.deploy+dt*((this.active===u&&this.phase==='flying'||u.recoil>0||u.brace)?4:-3),0,1);
   u.cooldown=max(0,u.cooldown-dt);
   let floor=this.floor(u,u.x,u.z),ground=u.y<floor+.15,wet=this.land.water>floor+.45;
   if(this.fieldAt(u,27))dt*=.36;
   if(!u.hp||u.flipped||!ground||u.energy<=0)throttle=steer=0;
   let mud=!!this.fieldAt(u,20),ice=this.fieldAt(u,7)||this.c.theme===3&&abs(u.z)<this.c.size*.09;
   let grip=(ice?.17:wet&&!u.s.amphibious?.28:mud?.42:this.fieldAt(u,19)?.54:this.c.grip)*(1+(u.kit.treads||0)*.14);
+  let rubble=ground&&(throttle||abs(u.speed)>.05)?(this.props.rubble?.(u.x,u.z,1.55*u.scale)||0):0;
+  u.onRubble=rubble;grip*=1-rubble*.39;
   let wear=.53+.0047*min(u.parts[1],u.parts[2],u.parts[3]),turn=steer*dt*1.54*wear/sqrt(u.mass)*sqrt(grip);
   u.heading+=turn;
   let dx=sin(u.heading),dz=-cos(u.heading),ax=cos(u.heading),az=sin(u.heading);
@@ -257,14 +263,14 @@ export class Match {
   let slope=(H(dx*1.8,dz*1.8)-H(-dx*1.8,-dz*1.8))/3.6,bank=(H(ax*1.3,az*1.3)-H(-ax*1.3,-az*1.3))/2.6;
   if(ground){
    let v=u.vx*dx+u.vz*dz,l=u.vx*ax+u.vz*az;
-   let goal=u.maxSpeed*throttle*wear*(wet&&!u.s.amphibious?.35:1)*(mud?.56:1);
+   let goal=u.maxSpeed*throttle*wear*(1-rubble*.61)*(wet&&!u.s.amphibious?.35:1)*(mud?.56:1);
    v+=clamp((goal-v)*5,-21,21)*grip*dt/u.mass;
    v-=clamp(slope,-1,1)*dt*11*(throttle||abs(slope)>.68?1:0);
    l*=Math.exp(-dt*grip*6);
    if(abs(bank)>1.18)l-=Math.sign(bank)*dt*5;
    u.vx=dx*v+ax*l;u.vz=dz*v+az*l;
    u.speed=v;u.travel+=v*dt;
-   u.energy=max(0,u.energy-(abs(v*throttle)*(mud?1.55:1)+abs(steer)*1.35)*dt);
+   u.energy=max(0,u.energy-(abs(v*throttle)*(1+rubble*.86)*(mud?1.55:1)+abs(steer)*1.35)*dt);
    if((throttle||steer)&&!this.rt)this.locked=true;
    if(!u.flipped&&abs(bank)>1.65&&abs(l)>3.8)u.flipped=1
   }
@@ -279,7 +285,7 @@ export class Match {
    u.y=floor;u.vy=0
   }
   let trap=this.fieldAt(u,22);if(trap&&ground){u.vy=23;trap.ttl=0;this.emit('message','Spring trap triggered')}
-  u.pitch+=(clamp(Math.atan(slope),-.65,.65)-u.pitch)*min(1,dt*7);
+  u.pitch+=(clamp(Math.atan(slope)+sin(u.travel*3.7)*.12*rubble,-.65,.65)-u.pitch)*min(1,dt*7);
   u.roll+=((u.flipped?Math.PI:clamp(Math.atan(bank),-.76,.76))-u.roll)*min(1,dt*7);
   if(wet&&floor<this.land.water-2&&(!u.s.amphibious||this.c.theme===9)&&u.hp){
    u.flood=(u.flood||0)+dt;if(u.flood>2){this.hurt(u,this.c.theme===9?22:8,null);u.flood=0}
@@ -310,6 +316,7 @@ export class Match {
    return p.t>=p.fuse?'impact':null
   }
   if(p.mode==='roll'){
+   let guard=intercept(this,p);if(guard){p.guard=guard;return 'intercept'}
    let h=(x,z)=>this.props.floor(x,z),r=p.id===29?1.6:.7;
    p.vx=(p.vx+(h(p.x-.65,p.z)-h(p.x+.65,p.z))*dt*12)*Math.exp(-.44*dt);
    p.vz=(p.vz+(h(p.x,p.z-.65)-h(p.x,p.z+.65))*dt*12)*Math.exp(-.44*dt);
@@ -325,10 +332,14 @@ export class Match {
   let n=max(1,Math.ceil(hypot(p.vx,p.vy,p.vz)*dt/.29)),s=dt/n;
   for(let i=0;i<n;i++){
    p.x+=p.vx*s;p.y+=p.vy*s;p.z+=p.vz*s;
+   if(abilities[p.id].damage){
+    let guard=intercept(this,p);
+    if(guard){p.guard=guard;return 'intercept'}
+   }
    let hit=this.collide(p,.20);
    if(p.id===23&&p.vy<0&&p.y<this.props.floor(p.x,p.z)+5.7)return 'impact';
    if(!hit)continue;
-   if((p.id===1||p.id===17)&&p.b<(p.id===1?2:4)&&(hit==='ground'||hit==='water'||hit.type==='bridge')){
+   if((p.id===1||p.id===17)&&p.b<(p.id===1?2:4)&&(hit==='ground'||hit==='water'||hit.type==='bridge'||hit.type==='span')){
     p.b++;p.vy=max(6,abs(p.vy)*(p.id===17?.78:.50));p.vx*=.72;p.vz*=.72;
     p.y=max(this.props.floor(p.x,p.z),this.land.water)+.38;
     if(!preview)this.emit('skip',p);
@@ -352,7 +363,7 @@ export class Match {
  }
  fire(u=this.active,self=false){
   let id=self?12:u.ability;
-  if(this.phase!=='ready'||u.cooldown>0||!u.hp||!this.has(u,id)||u.flipped)return false;
+  if(this.phase!=='ready'||u.cooldown>0||u.recovery||!u.hp||!this.has(u,id)||u.flipped)return false;
   if(!this.free&&id)u.ammo[id]--;
   if(this.rt){u.aimed=true}if(!u.team){this.data.shots++;this.data.vehicles[u.s.name]=(this.data.vehicles[u.s.name]||0)+1}
   if(!this.rt)this.phase='flying';
@@ -360,6 +371,7 @@ export class Match {
   let p=this.projectile(u,id);u.recoil=1;
   let push=2/(u.mass*(1+(u.kit.stabilizer||0)*.5));u.vx-=sin(u.aim)*push;u.vz+=cos(u.aim)*push;
   if(self){p.x=u.x;p.z=u.z;p.y=u.y+1;p.mode='stuck';p.fuse=.35}
+  if(!self)planResponse(this,p,abilities[id]);
   this.shots.push(p);this.emit('fire',p);return true
  }
  impact(p){
@@ -383,6 +395,10 @@ export class Match {
    }
   }
   if(id===16)this.props.pull(x,z,r);
+  let protectedUnits=new Set();
+  if(damage&&this.props.items.some(o=>o.type==='wall'&&o.hp>0)){
+   for(let v of this.live)if(dist(v,p)<r*scale+v.scale*3&&wallScreen(this,p,v))protectedUnits.add(v)
+  }
   let destroyed=0;
   if(damage>0&&![7,10,19,20,26].includes(id)){
    destroyed=this.props.blast(x,y,z,r*scale,(id===18?1.5:clamp(damage/51,.38,1.5)));
@@ -401,6 +417,8 @@ export class Match {
    let d=dist(p,v),delta=p.hit===v?0:max(0,hypot(d,y-v.y-v.scale*1.2)-v.scale*1.72);
    let w=clamp(1-delta/(r*scale),0,1);
    if(w<=0)continue;
+   let behind=protectedUnits.has(v);
+   if(behind&&damage){this.emit('cover',v);if(id!==18&&id!==15)continue;w*=.24}
    if(v.team===team){
     if(id===12)this.repair(v);
     if(id===13)v.shield=3;
@@ -415,8 +433,9 @@ export class Match {
     this.hurt(v,n,u,Math.floor(((bearing(v,p)+tau)%tau)/(tau/3)));
     let pull=id===8||id===16,impulse=w*(pull?-22:id===9?29:id===15?17:damage*.165)/v.mass;
     let a=d<.2?u.aim:bearing(p,v);
+    if(v.brace||behind)impulse*=.15;
     v.vx+=sin(a)*impulse;v.vz-=cos(a)*impulse;
-    v.vy+=w*(id===15?18:id===9?11:pull?3:damage*.105)/sqrt(v.mass);
+    v.vy+=(v.brace?.15:1)*w*(id===15?18:id===9?11:pull?3:damage*.105)/sqrt(v.mass);
     if(abs(impulse)>19&&v.mass<1.1)v.flipped=1
    }
   }
@@ -431,7 +450,11 @@ export class Match {
    p.log.hit=true;this.data.hits++;this.data.longest=max(this.data.longest,Math.round(dist(p.start,p)));
    this.data.abilities[a.name]=(this.data.abilities[a.name]||0)+1
   }
-  if(u.cpu)u.learn=landed?max(0,u.learn-.3):min(3,u.learn+.8);
+  if(u.cpu&&!p.log.ranged){
+   p.log.ranged=true;
+   u.learn=landed?0:min(2,u.learn+.4);
+   u.streak=landed?min(3,(u.streak||0)+1):0
+  }
   this.emit('impact',{p,wet,destroyed,landed})
  }
  resolve(dt){
@@ -439,18 +462,33 @@ export class Match {
    let p=this.shots[i],what=this.advance(p,dt);
    if(!what)continue;
    this.shots.splice(i,1);
-   if(what==='split'){
+   if(what==='intercept'){
+    p.guard.intercept=0;
+    this.emit('intercept',p);
+   }else if(what==='split'){
     for(let k=-2;k<=2;k++)this.shots.push({...p,child:true,vx:p.vx+k*2.65*cos(p.u.aim),vz:p.vz+k*2.65*sin(p.u.aim),vy:abs(k)*.38});
     this.emit('skip',p)
    }else if(what==='impact')this.impact(p);
-   else {this.emit('message','Shot outside the battlefield');if(p.u.cpu)p.u.learn++}
+   else {this.emit('message','Shot outside the battlefield');if(p.u.cpu){p.u.learn=min(2,p.u.learn+.4);p.u.streak=0}}
   }
-  if(!this.shots.length&&this.phase==='flying'){this.phase='settling';this.settle=1.75}
+  if(!this.shots.length&&this.phase==='flying'){
+   if(this.threat)this.threat.v.brace=false;
+   this.threat=null;this.phase='settling';this.settle=2.25
+  }
  }
  solve(u,target,level,id){
   // Search actual simulated flight paths, including obstacles and wind drift.
   let yaw=bearing(u,target),best={err:Infinity},distance=dist(u,target);
   let smoke=!!this.fieldAt(target,11)||!!this.fieldAt(u,11)||!!u.paint;
+  // CPU crews range an estimated position. They cannot refine against the
+  // exact target or correct the launched shot when its target moves.
+  if(u.cpu&&target!==u){
+   const scatter=[24,19,14.5,10.5,8.5][level]*clamp(.59+distance/224,.60,1.34);
+   const spread=(scatter+(smoke?9:0))*(1+min(2,u.streak||0)*.22)/(1+.075*min(2,u.learn));
+   const a=this.rand()*tau, radius=spread*(.09+Math.pow(this.rand(),.75)*1.2);
+   target={x:target.x+cos(a)*radius,z:target.z+sin(a)*radius};
+   yaw=bearing(u,target);distance=dist(u,target);
+  }
   let sample=(a,e,power)=>{
    let p=this.trace(u,id,a,e,power),err=dist(p,target)+(p.result==='out'?45:0);
    if(p.hit===target)err=-1;
@@ -470,7 +508,7 @@ export class Match {
    }
    if(best.err<=0)break
   }
-  let miss=([9,6,3.6,1.75,.45][level]+(smoke?7:0))/(1+.35*u.learn);
+  let miss=u.cpu?[4,3.3,2.5,1.9,1.25][level]:([9,6,3.6,1.75,.45][level]+(smoke?7:0))/(1+.35*u.learn);
   best.a+=(this.rand()*2-1)*miss/max(25,distance);
   best.power=clamp(best.power+(this.rand()*2-1)*miss*.58,6,100);
   return best
@@ -480,7 +518,7 @@ export class Match {
   if(this.mode===2&&target===this.zone)target=this.live.find(v=>v.team!==u.team)||target;
   let hurt=this.live.find(v=>v.team===u.team&&v.hp<v.maxHp*.36);
   if(hurt&&this.has(u,12)&&this.rand()<.26+level*.1){if(u===hurt){this.fire(u,true);return} target=hurt}
-  let options=[0,0,0,0,4,2,8,9,15,26,18,23,6].filter(i=>this.has(u,i));
+  let options=(this.mode===7?[0,2,18,0]:[0,0,0,0,0,0,4,2,9,26,23,6]).filter(i=>this.has(u,i));
   u.ability=target===hurt?12:options[Math.floor(this.rand()*options.length)];
   let b=this.solve(u,target,level,u.ability);
   u.aim=b.a;u.el=b.e;u.power=b.power
@@ -488,7 +526,7 @@ export class Match {
  ai(dt){
   this.aiTime+=dt;let u=this.active;
   if(!this.plan){
-   if(u.flipped||u.flood||u.stall>.4)this.rescue(u);
+   if((u.flipped||u.flood||u.stall>.4)&&this.rescue(u,true))return [0,0];
    let goal=this.target(u),walk=this.mode===2||this.rand()<.42;
    if(this.mode===2&&dist(u,this.zone)<this.zone.r)walk=false;
    this.plan={angle:bearing(u,goal)+(this.mode===2?0:(this.rand()-.5)*1.6),time:walk?(this.mode===2?3.4:1.23):.2}
@@ -508,8 +546,10 @@ export class Match {
   this.t+=dt;
   if(this.rt){
    for(let u of this.live){
+    if(u.recovery){recoverStep(this,u,dt);continue}
+    if((u.flipped||u.flood>.6||u.stall>.9)&&recover(this,u))continue;
     if(u.cpu&&u.cooldown===0&&this.t>1.7&&!u.flipped){this.brain(u);if(!u.cooldown)this.fire(u)}
-    if(u.flipped&&u.cpu)this.rescue(u);
+
     u.energy=min(u.capacity,u.energy+dt*4);
     if(u.cpu){let diff=angle(bearing(u,this.target(u))-u.heading);this.move(u,dt,sin(this.t*.77)>.26?.62:0,clamp(diff,-1,1))}
     else this.move(u,dt,...(u===this.active?input:[0,0]))
@@ -519,10 +559,16 @@ export class Match {
    if(this.t>=this.round*6){this.round++;this.turn++;for(let f of this.fields)if(--f.ttl<=0&&f.prop)this.props.remove(f.prop);this.fields=this.fields.filter(f=>f.ttl>0);for(let u of this.units)for(let k of ['shield','paint','boost','drain'])u[k]=max(0,u[k]-1)}
    return
   }
+  if(this.phase==='recovering'){
+   recoverStep(this,this.active,dt);
+   return
+  }
+  if(this.threat)dt=responseStep(this,dt);
   let drive=[0,0];
   if(this.phase==='ready'){
    if(!this.active.hp||!this.live.some(u=>u.team!==this.team)&&![6,11].includes(this.mode))this.pass();
    else if(this.c.timer&&(this.timer-=dt)<=0)this.pass();
+   else if(this.active.flipped)recover(this,this.active);
    else if(this.active.cpu)drive=this.ai(dt);else drive=input
   }
   for(let u of this.units)this.move(u,dt,...(u===this.active?drive:[0,0]));

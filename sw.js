@@ -1,6 +1,6 @@
 // Self-contained, repository-scoped offline fallback after one successful visit.
-const prefix='artillery-trajectories-v',cacheName=prefix+'1';
-const files=['./','index.html','style.css','mark.svg','main.js','interface.js','view.js','battle.js','finish.js','landscape.js','props.js','vehicles.js','lib/three.js','textures/grass_path_3.jpg','textures/rock_face_03.jpg','textures/rocky_terrain_02.jpg','textures/sky.jpg','fonts/body.ttf','fonts/ui.ttf','fonts/title.ttf'];
+const prefix='artillery-trajectories-v',cacheName=prefix+'2';
+const files=['./','index.html','style.css','mark.svg','main.js','interface.js','view.js','battle.js','finish.js','tactics.js','support.js','textures/meadow.webp','textures/meadow_normal.webp','textures/scree.webp','textures/fir.webp','textures/tussock.webp','landscape.js','props.js','vehicles.js','lib/three.js','textures/grass_path_3.jpg','textures/rock_face_03.jpg','textures/rocky_terrain_02.jpg','textures/sky.jpg','fonts/body.ttf','fonts/ui.ttf','fonts/title.ttf'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{
  const cache=await caches.open(cacheName);
  await cache.addAll(files.map(f=>new Request(new URL(f,self.registration.scope),{cache:'reload'})));

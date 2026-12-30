@@ -35,8 +35,8 @@ function unpack(s){
  return f;
 }
 
-const ink=0x1c232a, soot=0x101419, tire=0x272a2e, iron=0x485158, silver=0x939d9e,
-      white=0xe3e3d3, gold=0xffad28, red=0xf0290e, glass=0x082130, amber=0xff9137, led=0x8cf5ff;
+const ink=0x1c232a, soot=0x101419, tire=0x272a2e, iron=0x485158, silver=0x9a9e98,
+      white=0xdad7c1, gold=0xc7964e, red=0xe11f0a, glass=0x0a2631, amber=0xff8820, led=0xffedc8;
 const cache=new Map();
 function rgb(hex){
  if(!cache.has(hex))cache.set(hex,new T.Color(hex));
@@ -46,25 +46,42 @@ const axisX=new V(1,0,0),axisZ=new V(0,0,1);
 // A batch is one rigid assembly. Its panels, lamps and machined fittings occupy
 // a single draw call with hardness, weathering and emission per face.
 class Batch {
- p=[]; n=[]; c=[]; uv=[]; metal=[];
- tri(c,a,b,d){
+ p=[]; n=[]; c=[]; uv=[]; metal=[]; edges=[];
+ indices=[];
+ // Mud height is relative to the assembly on the clean vehicle. It stays
+ // on the tracks and fenders when the vehicle goes over a bank or rolls.
+ constructor(height=0){this.height=height}
+ tri(c,a,b,d,e,edges){
   const A=b[0]-a[0], B=b[1]-a[1], C=b[2]-a[2], X=d[0]-a[0],Y=d[1]-a[1],Z=d[2]-a[2];
   let x=B*Z-C*Y,y=C*X-A*Z,z=A*Y-B*X, len=Math.hypot(x,y,z);
   if(len<.0000001)return;
   x/=len;y/=len;z/=len;
   const col=rgb(c), l=c===led||c===amber||c===red;
   const k=c===ink||c===iron||c===silver||c===soot||c===tire||c===white||c===glass||c===gold||l;
-  const m=c===silver?.70:c===iron?.51:c===tire?.02:c===glass?.55:.25;
-  const vert=abs(y)>.62, side=abs(x)>.62;
-  for(const r of [a,b,d]){
-   this.p.push(r[0],r[1],r[2]);this.n.push(x,y,z);
-   const ao=l?1:.92+.08*y;
+  const m=c===silver?.73:c===iron?.54:c===tire?.02:c===glass?.68:l?.07:k?.27:.19;
+  const vert=abs(y)>=max(abs(x),abs(z)),side=!vert&&abs(x)>abs(z);
+  const i=this.p.length/3;
+  this.indices.push(i,i+1,i+2);
+  if(e)this.indices.push(i,i+2,i+3);
+  if(edges)this.edges.push(...edges);
+  else for(let i=0;i<(e?16:12);i++)this.edges.push(1024);
+  for(const r of e?[a,b,d,e]:[a,b,d]){
+   this.p.push(r[0],r[1],r[2]);this.n.push(x*32767,y*32767,z*32767);
+   const ao=65535*(l?1:.86+.14*y);
    this.c.push(col.r*ao,col.g*ao,col.b*ao);
-   this.metal.push(m,k?0:1,l?(c===led?2:1):0);
-   this.uv.push((side?r[2]:r[0])*.57,(vert?r[2]:r[1])*.57);
+   this.metal.push(m*8192,k?0:8192,l?(c===led?15155:8192):0,(this.height+r[1])*8192);
+   this.uv.push((side?r[2]:r[0])*.49,(vert?r[2]:r[1])*.49);
   }
  }
- quad(c,a,b,d,e){this.tri(c,a,b,d);this.tri(c,a,d,e)}
+ quad(c,a,b,d,e,edge=true){
+  // Distances to the four exposed edges in millimeters, ignoring the
+  // internal triangulation. No outlines or separate wireframe pass.
+  if(edge){
+   const u=Math.round(1000*Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]));
+   const v=Math.round(1000*Math.hypot(e[0]-a[0],e[1]-a[1],e[2]-a[2]));
+   this.tri(c,a,b,d,e,[0,0,u,v,u,0,0,v,u,v,0,0,0,v,u,0]);
+  }else this.tri(c,a,b,d,e);
+ }
  // Main armor surfaces are lofts between chamfered polygon rings, each
  // section given as [height, width, length, cut, longitudinal offset].
  armor(c,x,z,...sections){
@@ -92,7 +109,7 @@ class Batch {
   for(let i=0;i<=n;i++){
    const e=u.clone().multiplyScalar(cos(i*TAU/n)).addScaledVector(v,sin(i*TAU/n));
    const f=[a[0]+e.x*r,a[1]+e.y*r,a[2]+e.z*r],g=[b[0]+e.x*r2,b[1]+e.y*r2,b[2]+e.z*r2];
-   if(i){this.tri(c,a,f,p);this.quad(c,p,f,g,q);this.tri(c,b,q,g)}
+   if(i){this.tri(c,a,f,p);this.quad(c,p,f,g,q,false);this.tri(c,b,q,g)}
    p=f;q=g;
   }
  }
@@ -103,8 +120,15 @@ class Batch {
  }
  bake(parent,mat,count){
   const g=new T.BufferGeometry();
-  for(const [name,data,n] of [['position',this.p,3],['normal',this.n,3],['color',this.c,3],['uv',this.uv,2],['finish',this.metal,3]])
-    g.setAttribute(name,new T.Float32BufferAttribute(data,n));
+  // Reuse vertices within each panel. Packed components keep the larger
+  // models near the same GPU footprint as the original hulls.
+  g.setIndex(this.indices);
+  g.setAttribute('position',new T.Float32BufferAttribute(this.p,3));
+  g.setAttribute('uv',new T.Float32BufferAttribute(this.uv,2));
+  g.setAttribute('normal',new T.Int16BufferAttribute(this.n,3,true));
+  g.setAttribute('color',new T.Uint16BufferAttribute(this.c,3,true));
+  g.setAttribute('finish',new T.Int16BufferAttribute(this.metal,4));
+  g.setAttribute('edgeMM',new T.Uint16BufferAttribute(this.edges,4));
   const obj=count?new T.InstancedMesh(g,mat,count):new T.Mesh(g,mat);
   if(count){obj.instanceMatrix.setUsage(T.DynamicDrawUsage);obj.frustumCulled=false}
   parent.add(obj); obj.castShadow=obj.receiveShadow=true;
@@ -112,20 +136,44 @@ class Batch {
  }
 }
 
+// Tileable cast metal, faded paint, scratches and caked earth. All vehicles
+// share a single packed texture. A second sample at a larger scale breaks
+// up repeating wear and supplies the field camouflage mask.
 let steelMap;
 function finishMap(){
  if(steelMap)return steelMap;
  let seed=89;
  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
- const n=256,d=new Uint8Array(n*n*4);
- for(let i=0;i<d.length;i+=4){d[i]=180+rand()*67;d[i+1]=rand()*255;d[i+2]=rand()*255;d[i+3]=255}
- for(let i=0;i<360;i++){
-  const x=rand()*n,y=rand()*n,a=rand()*PI,l=rand()*16;
-  for(let j=0;j<l;j++)d[4*((Math.floor(x+cos(a)*j)&255)+(Math.floor(y+sin(a)*j)&255)*n)]=i%2?98:255;
+ const n=512,d=new Uint8Array(n*n*4),noise=new Float32Array(n*n);
+ const byte=x=>max(0,min(255,x));
+ const lerp=(a,b,k)=>a+(b-a)*k, smooth=t=>t*t*(3-2*t);
+ for(let i=0;i<noise.length;i++)noise[i]=rand()-.5;
+ function f(x,y,r){
+  const a=Math.floor(x/r),b=Math.floor(y/r),u=smooth(x/r-a),v=smooth(y/r-b);
+  const ax=(a*r)&511,bx=((a+1)*r)&511,ay=((b*r)&511)*n,by=(((b+1)*r)&511)*n;
+  return lerp(lerp(noise[ax+ay],noise[bx+ay],u),lerp(noise[ax+by],noise[bx+by],u),v);
  }
- // No external texture reads. Green carries a low-frequency paint mask.
- for(let y=0;y<n;y++)for(let x=0;x<n;x++)
-  d[(x+y*n)*4+1]=128+58*sin(TAU*(x*2+y)/n)+38*sin(TAU*(x-4*y)/n)+26*cos(TAU*6*(x+y)/n);
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+  const i=x+n*y,k=i*4;
+  const p=noise[i],fine=f(x,y,4),mid=f(x,y,16),large=f(x,y,64);
+  d[k]=byte(129+p*107+fine*99+mid*58+large*50);
+  d[k+1]=byte(128+large*141+mid*76+fine*42+f(x,y,128)*104);
+  d[k+2]=byte(128+f(x+71,y+73,32)*92+fine*116+p*101);
+  d[k+3]=byte(128+f(x+173,y+111,8)*153+p*93+mid*87+large*51);
+ }
+ // Scrapes with broken, burnished rims. Short groups run in parallel.
+ for(let i=0;i<246;i++){
+  const x=rand()*n,y=rand()*n,a=rand()*PI,l=6+rand()**3*75;
+  for(let j=0;j<3;j++){
+   const ox=rand()*9,oy=rand()*9;
+   for(let t=0;t<l/(j+1);t+=.84){
+    if(rand()<.16)continue;
+    const q=(x+ox+t*cos(a))&511,p=(y+oy+t*sin(a))&511,k=(q+p*n)*4;
+    d[k+2]=rand()<.81?18:48;
+    d[k]=62;d[4*(q+n*((p+1)&511))]=210;
+   }
+  }
+ }
  steelMap=new T.DataTexture(d,n,n);
  steelMap.wrapS=steelMap.wrapT=T.RepeatWrapping;
  steelMap.magFilter=T.LinearFilter;steelMap.minFilter=T.LinearMipmapLinearFilter;
@@ -134,32 +182,61 @@ function finishMap(){
 }
 function finish(camo){
  const mat=new T.MeshStandardMaterial({vertexColors:true,roughness:.62,metalness:.22});
- const controls={damage:{value:0},power:{value:1},repair:{value:0},camo:{value:camo?1:0},atlas:{value:finishMap()}};
+ const controls={damage:{value:0},power:{value:1},repair:{value:0},scanY:{value:0},camo:{value:camo?1:0},atlas:{value:finishMap()}};
  mat.onBeforeCompile=shader=>{
   Object.assign(shader.uniforms,controls);
-  shader.vertexShader='attribute vec3 finish; varying vec3 vFinish; varying vec2 vMetalUV; varying float vWear;\n'+shader.vertexShader.replace('#include <begin_vertex>',
-   '#include <begin_vertex>\n vFinish=finish; vMetalUV=uv; vWear=clamp(.86-position.y*.47,0.,1.);');
-  shader.fragmentShader='varying vec3 vFinish; varying vec2 vMetalUV; varying float vWear; uniform float damage, power, repair, camo; uniform sampler2D atlas;\n'+shader.fragmentShader
+  const shared='varying vec4 vFinish, vEdges; varying vec2 vMetalUV;\n';
+  shader.vertexShader=shared+'attribute vec4 finish, edgeMM;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+   '#include <begin_vertex>\n vFinish=finish/8192.; vMetalUV=uv; vEdges=edgeMM;\n #ifdef USE_INSTANCING\n vMetalUV+=fract(float(gl_InstanceID)*vec2(.7131,.3819));\n #endif\n');
+  shader.fragmentShader=shared+'uniform float damage, power, repair, camo, scanY; uniform sampler2D atlas;\n'+shader.fragmentShader
   .replace('#include <color_fragment>',`#include <color_fragment>
-   vec3 grime = texture2D(atlas,vMetalUV).rgb;
-   vec3 lamp = diffuseColor.rgb * vFinish.z;
-   vec2 detailUV = vMetalUV + vec2(.23,-.04);
-   vec3 broad = texture2D(atlas,detailUV*.43).rgb;
-   float dirt = (.42*broad.g + .58*grime.g)*vWear;
-   float stripes = mix(1., .5 + .34*step(.36,grime.g) + .3*step(.71,grime.g), camo*vFinish.y);
-   diffuseColor.rgb *= (.26 + .88*grime.r) * stripes * (1. - .32*dirt*dirt) * (1. - damage*(.45 + .50*step(grime.g,.31)));
-   diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.39,.40,.38),step(grime.r,.58)*(.32+damage*.63));
-   diffuseColor.rgb += vec3(.053,.037,.025)*dirt*dirt*(1.-step(.5,vFinish.z));`)
-  .replace('#include <roughnessmap_fragment>','float roughnessFactor=clamp(.71 - vFinish.x*.64 + .12*grime.b + damage*.22,.2,.97);')
-  .replace('#include <metalnessmap_fragment>','float metalnessFactor=vFinish.x;')
-  .replace('#include <emissivemap_fragment>',`totalEmissiveRadiance += lamp*power + repair*vec3(.04,.52,.27)*grime.g;
+   vec4 grain=texture2D(atlas,vMetalUV);
+   vec4 broad=texture2D(atlas,vMetalUV*.43+vec2(.25,.67));
+   vec3 lamp=diffuseColor.rgb*vFinish.z;
+   float solid=1.-step(.1,vFinish.z);
+   float looseDust=grain.a*.54+broad.a*.46;
+   float edge=min(min(vEdges.r,vEdges.g),min(vEdges.b,vEdges.a));
+   float polish=1.-smoothstep(0.,1.+18.*grain.a,edge);
+   float scratch=1.-smoothstep(.09,.27+.15*damage,grain.b);
+   float steel=clamp(polish*(1.42-grain.b)+scratch*.68,0.,1.)*solid;
+   float mud=smoothstep(.43,.70,looseDust+.151-.265*vFinish.w)*solid;
+   float dust=clamp(1.02-vFinish.w*.49,0.,1.)*solid;
+   float camoMask=.42*grain.g+.58*broad.g;
+   float soot=smoothstep(.37,.69,camoMask)*damage;
+   vec3 coat=mix(vec3(.39,.43,.44),vec3(1.),step(.44,camoMask));
+   coat=mix(coat,vec3(1.28,1.14,.86),step(.56,camoMask));
+   diffuseColor.rgb*=mix(vec3(1.),coat,camo*vFinish.y);
+   diffuseColor.rgb*=clamp(.17+.66*grain.r+.69*broad.r+.31*grain.a,.23,1.58);
+   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.275,.263,.248),steel*.76);
+   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.22,.175,.114),dust*looseDust*.32);
+   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.134,.09,.055)*(.17+1.67*grain.r),mud*.81);
+   diffuseColor.rgb*=1.-.27*damage-.66*soot;`)
+  .replace('#include <roughnessmap_fragment>',`float roughnessFactor=clamp(.82-.65*vFinish.x+.35*(grain.r-.5)
+   -.18*steel+.21*mud+.13*damage,.21,.98);`)
+  .replace('#include <metalnessmap_fragment>','float metalnessFactor=mix(vFinish.x,.75,steel)*(1.-.98*mud);')
+  .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+   // Surface gradient in view space. Mipmapping fades the cast texture
+   // into a smooth silhouette as the camera pulls back.
+   vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
+   vec3 sx=cross(dy,normal),sy=cross(normal,dx);
+   float det=dot(dx,sx);
+   float bump=solid*(.003*grain.r+.0016*grain.b+.005*mud+.0019*polish);
+   vec3 grad=(sx*dFdx(bump)+sy*dFdy(bump))*sign(det)/max(abs(det),.0000001);
+   normal=normalize(normal-grad);`)
+  .replace('#include <emissivemap_fragment>',`totalEmissiveRadiance+=lamp*power;
+   if(repair>0.){
+    float wave=abs(vFinish.w-scanY);
+    float glow=.11+.37*polish+.79*(1.-smoothstep(.015,.37,wave))+
+               1.38*(1.-smoothstep(.006,.045,wave));
+    totalEmissiveRadiance+=repair*vec3(.052,1.,.53)*(.68+.45*grain.g)*glow;
+   }
    #if NUM_HEMI_LIGHTS > 0
-    vec3 Vmetal = normalize(vViewPosition);
-    vec3 refl = reflect(-Vmetal,normal);
-    float kSky = dot(refl,hemisphereLights[0].direction);
-    vec3 metallicLight = mix(hemisphereLights[0].groundColor,hemisphereLights[0].skyColor,smoothstep(-.43,.46,kSky));
-    float sheen = 1.-abs(dot(normal,Vmetal));
-    totalEmissiveRadiance += metallicLight*grime.r*(.004 + .075*vFinish.x*vFinish.x + .031*sheen*sheen*sheen)*(1.-damage*.86);
+    vec3 Vmetal=normalize(vViewPosition);
+    vec3 refl=reflect(-Vmetal,normal);
+    float kSky=dot(refl,hemisphereLights[0].direction);
+    vec3 sky=mix(hemisphereLights[0].groundColor,hemisphereLights[0].skyColor,smoothstep(-.43,.46,kSky));
+    float sheen=1.-abs(dot(normal,Vmetal));
+    totalEmissiveRadiance+=sky*(.72+.46*grain.r)*(.001+.054*metalnessFactor*metalnessFactor+.032*sheen*sheen*sheen)*(1.-damage*.86);
    #endif`);
  };
  return {mat,controls};
@@ -174,7 +251,7 @@ function runningGear(root,hull,mat,spec,paint,team){
  }
  const x=fan?1.32:1.35;
  if(fan){
-  const impeller=new Batch();
+  const impeller=new Batch(.92);
   impeller.disk(iron,0,0,0,.66,.05,20);
   impeller.disk(ink,0,.035,0,.58,.04,20);
   for(let i=0;i<8;i++){
@@ -186,36 +263,51 @@ function runningGear(root,hull,mat,spec,paint,team){
   for(const s of sides)for(const t of sides){
    const z=t*(L-.48);
    hull.disk(ink,s*x,.66,z,.77,.46,18);
-   hull.disk(led,s*x,.47,z,.79,.087,18);
+   hull.disk(iron,s*x,.514,z,.801,.165,18);
+   hull.disk(led,s*x,.47,z,.811,.026,18);
    hull.disk(paint,s*x,.78,z,.82,.25,18);
    hull.disk(team,s*x,.86,z,.84,.05,18);
    hull.disk(soot,s*x,.91,z,.72,.06,18);
+   // Fixed guards span the lift fan above its spinning blades.
+   for(const j of sides){
+    const a=s*x+j*.717;
+    hull.box(iron,a,.989,z,.131,.188,.161,.041);
+    hull.rod(iron,[a,1.065,z],[s*x+j*.217,1.191,z],.036,.036,6);
+    for(const b of sides)hull.box(ink,s*x+.562*j,.661,z+.53*b,.161,.324,.172,.042);
+   }
+   hull.disk(paint,s*x,1.187,z,.268,.068,14);
+   hull.disk(iron,s*x,1.224,z,.171,.042,14);
+   hull.disk(team,s*x,1.251,z,.087,.029,8);
   }
   return (d,spd,time)=>{let i=0;for(const s of sides)for(const t of sides)mount(mesh,i++,s*x,.91,t*(L-.48),0,s*(time*12+d));mesh.instanceMatrix.needsUpdate=true};
  }
  const count=drive==='six'?3:drive==='eight'?4:split?6:7;
  const r=wheeled?.625:split?min(.351,(L-.5)/4):min(.383,L/6), y=wheeled?r:r+.111;
- const wheel=new Batch(), at=(c,a,b,start,end=start,n=16)=>wheel.rod(c,[a,0,0],[b,0,0],start,end,n);
+ const wheel=new Batch(y), at=(c,a,b,start,end=start,n=16)=>wheel.rod(c,[a,0,0],[b,0,0],start,end,n);
  at(soot,-.29,.255,r);
  at(tire,.25,.33,r,r*.88);
  at(iron,.33,.352,.82*r);
  at(soot,.352,.36,.71*r);
- at(paint,.36,.39,.61*r);
- at(ink,.39,.425,.39*r);
- at(team,.425,.46,.265*r);
- at(silver,.46,.472,.15*r,.15*r,6);
+ at(paint,.36,.39,.66*r,.54*r);
+ at(iron,.39,.425,.39*r,.36*r,10);
+ at(iron,.425,.46,.307*r,.259*r,10);
+ at(paint,.46,.484,.19*r,.167*r,8);
  if(wheeled){
-  wheel.part(silver,rotor,.416,0,0,1.36,'x');
+  wheel.part(paint,rotor,.416,0,0,1.13,'x');
+  at(tire,.305,.379,.934*r,.836*r,24);
+  at(iron,.377,.394,.801*r,.773*r,24);
+  at(ink,.392,.401,.713*r,.704*r,24);
+  at(iron,.462,.501,.32*r,.24*r,10);
   for(let j=0;j<8;j++){
    const a=j*PI/4;
-   wheel.rod(iron,[.461,.25*cos(a),.25*sin(a)],[.49,.25*cos(a),.25*sin(a)],.026,.024,6);
+   wheel.rod(silver,[.419,.228*cos(a),.228*sin(a)],[.477,.228*cos(a),.228*sin(a)],.032,.026,6);
   }
   for(let i=0;i<22;i++){
    const a=i*TAU/22,b=a+.146;
-   wheel.rod(tire,[-.23,r*cos(a),r*sin(a)],[.23,r*cos(b),r*sin(b)],.065,.065,4);
+   for(const s of sides)wheel.rod(tire,[s*.312,r*.958*cos(a),r*.958*sin(a)],[s*.009,r*cos(b),r*sin(b)],.076,.061,4);
   }
  }else for(let i=0;i<5;i++){
-  const a=i*TAU/5;wheel.box(silver,.40,r*cos(a)*.5,r*sin(a)*.5,.03,.05,.05);
+  const a=i*TAU/5;wheel.box(ink,.40,r*cos(a)*.46,r*sin(a)*.46,.026,.046,.046);
  }
  const wheelMesh=wheel.bake(root,mat,count*2);
  const positions=[];
@@ -227,7 +319,13 @@ function runningGear(root,hull,mat,spec,paint,team){
   hull.rod(iron,[.72*s,.83,z+.22],[1.24*s,y0,z],.102,.091,6);
   if(wheeled){
    hull.box(ink,x*s,1.29,z,.79,.095,1.19,.12);
-   hull.armor(j===0?team:paint,x*s,z,[1.32,.83,1.28,.17],[1.49,.81,1.04,.11]);
+   hull.armor(paint,x*s,z,[1.32,.83,1.28,.17],[1.49,.81,1.04,.11]);
+   hull.box(iron,x*s,1.498,z,.632,.041,.84,.083);
+   for(const t of sides){
+    const X=s*(x+.221*t);
+    hull.rod(ink,[X,1.533,z-.369],[X,1.533,z+.359],.028,.028,6);
+    hull.box(j===0?team:iron,x*s,1.543,z+.288*t,.578,.042,.115,.014);
+   }
   }
  }
  animations.push((d,spd,time,turn,steer)=>{
@@ -248,18 +346,34 @@ function runningGear(root,hull,mat,spec,paint,team){
    hull.box(ink,x*s,y+radius+.094,(a+b)/2,.85,.116,line+.76,.19);
    const panels=split?2:5, span=(line+.68)/panels;
    for(let j=0;j<panels;j++){
-    const z=a-.34+span*(j+.5), color=j===0||j===panels-2?team:paint;
+    const z=a-.34+span*(j+.5), color=j===panels-2&&panels>2?team:paint;
     hull.armor(color,x*s,z,[.782,.702,span*.83,.09],[.865,.89,span*.97,.09],[1.24,.89,span*.97,.09],[1.36,.73,span*.85,.12]);
-    hull.box(ink,s*1.797,1.145,z,.025,.075,span*.47);
-    hull.box(j===0?gold:silver,s*1.813,1.145,z,.012,.029,span*.39);
-    for(const t of sides)hull.box(silver,s*1.799,.936,z+t*span*.25,.026,.046,.046);
+    // Segmented skirt with lower rubber flaps, inspection latches and
+    // separately welded rail. Clear space for the detachable center panel.
+    hull.box(tire,s*1.771,.803,z,.045,.206,span*.885);
+    hull.box(iron,s*1.797,1.228,z,.047,.045,span*.749);
+    for(const t of sides){
+     hull.box(iron,s*1.802,1.166,z+t*span*.29,.052,.16,.103);
+     hull.box(silver,s*1.836,1.201,z+t*span*.29,.033,.05,.047);
+     hull.box(iron,s*1.798,.916,z+t*span*.28,.021,.073,.072);
+    }
+    if(j===0||j===panels-1){
+     hull.box(ink,s*1.801,1.015,z,.028,.047,span*.56);
+     hull.box(white,s*1.819,1.015,z,.009,.036,span*.4);
+     hull.box(team,s*1.818,1.067,z,.015,.055,span*.42);
+    }
    }
   }
-  const link=new Batch();
-  link.box(iron,0,0,0,.66,.084,.211);
-  link.box(tire,0,-.046,0,.54,.066,.174);
-  link.box(ink,0,-.069,0,.58,.027,.054);
-  for(const s of sides)link.box(silver,.322*s,.005,0,.052,.061,.072);
+  const link=new Batch(.26);
+  // A cast shoe, its rubber pad, hinge blocks and exposed grouser.
+  // Link spacing and perimeter are still shared with the wheel animation.
+  link.box(iron,0,0,0,.84,.084,.204);
+  link.box(tire,0,-.045,0,.59,.069,.164);
+  link.box(iron,0,-.063,-.071,.876,.049,.036);
+  for(const s of sides){
+   link.box(iron,.423*s,.004,.026,.063,.103,.134);
+   link.box(silver,.455*s,.002,.025,.013,.053,.057);
+  }
   const track=link.bake(root,mat,bits.reduce((n,b)=>n+b.n,0));
   animations.push((d,spd,time,turn)=>{
    let i=0;
@@ -297,22 +411,31 @@ function buildHull(h,team,paint,spec){
  for(const s of sides){
   if(floating){
    h.armor(paint,s*1.53,.11,[.73,.54,D*2-.14,.21],[1.11,.97,D*2,.25],[1.45,.89,D*2-.41,.28]);
-   h.box(team,s*1.53,1.46,.11,.68,.08,D*2-.59,.28);
+   h.box(iron,s*1.53,1.46,.11,.68,.08,D*2-.59,.28);
    for(const t of [-1.3,0,1.3])h.box(ink,s*1.55,1.503,t,.7,.035,.155);
    h.rod(ink,[s*1.42,.97,D-.16],[s*1.42,.97,D+.15],.246,.22,12);
    h.rod(silver,[s*1.42,.97,D+.15],[s*1.42,.97,D+.2],.16,.195,12);
   }
-  // Guarded headlights, stepped prow plates and racing stripes.
+  // Armored lamp housings and a pair of recessed running lights.
   const x=s*(wing?.76:1.15);
-  h.armor(team,x,-D+.37,[1.15,.74,.74,.15],[1.37,.66,.64,.126,.04],[1.51,.55,.46,.09,.12]);
+  h.armor(paint,x,-D+.37,[1.15,.74,.74,.15],[1.37,.66,.64,.126,.04],[1.51,.55,.46,.09,.12]);
   h.box(ink,x,1.235,-D+.013,.51,.185,.135,.052);
-  h.box(led,x,1.246,-D-.064,.33,.081,.025);
+  h.box(glass,x,1.246,-D-.065,.405,.133,.026,.011);
+  for(const j of [-1,0,1]){
+   const X=x+j*.112;
+   h.rod(silver,[X,1.247,-D-.073],[X,1.247,-D-.085],.056,.052,8);
+   h.rod(led,[X,1.247,-D-.086],[X,1.247,-D-.093],.04,.034,8);
+  }
   h.box(amber,x+s*.236,1.246,-D-.063,.058,.086,.039);
-  h.rod(ink,[s*.57,.72,-D+.099],[s*.57,.89,-D-.08],.074,.072,6);
-  h.box(gold,s*.57,.812,-D-.087,.135,.158,.062);
-  h.armor(team,s*.382,0,[1.12,.273,D*2+.017,0],[1.539,.26,D*2-.74,0,.12]);
-  h.box(team,s*.86,1.568,-D+1.019,.193,.036,1.04,.035);
-  h.box(white,s*.86,1.588,-D+.7,.18,.012,.087);
+  // Open towing eyes with a shackle pin.
+  const hook=s*.615;
+  for(const j of sides){
+   h.rod(iron,[hook+j*.083,.794,-D+.214],[hook+j*.081,.834,-D-.103],.057,.044,6);
+   h.rod(iron,[hook+j*.081,.834,-D-.103],[hook+j*.051,.771,-D-.163],.044,.045,6);
+  }
+  h.rod(silver,[hook-.093,.774,-D-.15],[hook+.093,.774,-D-.15],.044,.042,6);
+  h.box(iron,s*.852,1.563,-D+1.025,.223,.049,1.011,.042);
+  for(const j of sides)h.box(team,s*.852,1.596,-D+.779+j*.099,.211,.026,.107);
   const rx=s*(wheels?1.07:1.268);
   h.armor(iron,rx,D-.63,[1.11,.75,1.08,.13],[1.449,.76,1.14,.154],[1.568,.6,.85,.077]);
   h.box(ink,rx,1.575,D-.63,.41,.028,.79,.045);
@@ -320,6 +443,16 @@ function buildHull(h,team,paint,spec){
   h.box(ink,rx,1.184,D-.055,.548,.268,.156,.041);
   h.box(red,rx,1.217,D+.026,.43,.071,.026);
   h.box(amber,rx,1.122,D+.026,.22,.047,.026);
+  // Replaceable sloped glacis panels, lifting eyes and stencil bands.
+  if(!wing)for(let j=0;j<2;j++){
+   const u=s*(.232+.367*j);
+   h.armor(j===1?team:paint,u,-D+.18,
+    [1.155,.344,.173,.017,-.194],[1.491,.344,.158,.017,.214]);
+   for(const y of [1.214,1.444]){
+    const z=-D-.055+(y-1.155)*1.22;
+    h.rod(iron,[u,y,z],[u,y+.023,z-.02],.034,.03,6);
+   }
+  }
   // Canted exhaust stacks with colored retaining rings.
   for(let j=0;j<2;j++){
    const X=s*(.62+j*.255);
@@ -340,7 +473,7 @@ function buildHull(h,team,paint,spec){
  h.box(ink,0,1.57,-D+.944,.878,.122,.51,.085);
  h.box(paint,0,1.646,-D+.938,.8,.082,.403,.074);
  h.box(glass,0,1.611,-D+ .695,.491,.096,.056);
- h.box(led,0,1.627,-D+.662,.365,.027,.017);
+ h.box(glass,0,1.627,-D+.662,.365,.027,.017);
  if(deck==='grader'){
   for(const s of sides)h.rod(iron,[s*.74,.55,-D+.6],[s*1.35,.585,-D-.187],.137);
   h.armor(iron,0,-D-.28,[.117,3.89,.264,.097],[.695,3.73,.335,.131,.149],[1.002,3.66,.284,.119,.051]);
@@ -381,20 +514,20 @@ function buildTurret(t,team,paint,spec,index){
   for(let j=0;j<3;j++)t.box(s===1?gold:silver,s*(.293+j*.081),.098,bz+.119,.042,.175,.022);
   const X=s*width*.377,H=roof;
   if(cradle){
-   t.armor(team,X,0,[-.22,.684,1.706,.128],[.219,.593,1.464,.153],[.82,.35,.827,.113,.116]);
+   t.armor(paint,X,0,[-.22,.684,1.706,.128],[.219,.593,1.464,.153],[.82,.35,.827,.113,.116]);
    t.rod(iron,[s*.83,.55,.314],[s*.83,.116,-1.112],.113,.087,10);
    t.rod(silver,[s*.83,.289,-.556],[s*.83,.113,-1.149],.076,.075,8);
    t.box(gold,X,.834,.114,.296,.051,.412,.071);
   }else if(dart){
-   t.armor(team,X,-.242,[-.158,.606,2.2,.168],[.093,.573,2.452,.209],[H,.446,1.266,.148,.42]);
+   t.armor(paint,X,-.242,[-.158,.606,2.2,.168],[.093,.573,2.452,.209],[H,.446,1.266,.148,.42]);
    t.rod(silver,[X,H+.027,.399],[X,.146,-1.296],.036,.028,6);
   }else{
    const l=bastion?2.57:pilot?1.836:2.248;
-   t.armor(team,X,-.086,[-.192,.754,l-.319,.22],[.031,.827,l,.267],[H*.665,.739,l-.291,.175,.101],[H,.533,l-.836,.155,.258]);
+   t.armor(paint,X,-.086,[-.192,.754,l-.319,.22],[.031,.827,l,.267],[H*.665,.739,l-.291,.175,.101],[H,.533,l-.836,.155,.258]);
    t.armor(paint,X,.213,[H*.71,.668,l-.862,.135],[H+.026,.506,l-1.184,.107,.114]);
    t.box(ink,X,H+.05,.39,.323,.061,.414,.053);
    t.box(silver,X,H+.081,.4,.274,.021,.271,.033);
-   t.box(white,X,H+.039,-.148,.411,.026,.111);
+   t.box(team,X,H+.039,-.148,.411,.026,.111);
    if(bastion){
     for(let j=0;j<3;j++)
      t.armor(paint,s*1.439,-.746+j*.752,[-.138,.31,.64,.088],[.118,.424,.722,.112],[.583,.284,.595,.082,.046]);
@@ -425,23 +558,37 @@ function buildTurret(t,team,paint,spec,index){
  const hx=pilot?0:-.226, hz=rear*.513;
  t.disk(ink,hx,roof+.024,hz,.402,.064,16);
  t.disk(iron,hx,roof+.069,hz,.366,.067,16);
- t.disk(team,hx,roof+.116,hz,.29,.045,16);
- t.rod(ink,[hx-.141,roof+.183,hz],[hx+.141,roof+.183,hz],.038,.038,6);
+ t.disk(paint,hx,roof+.116,hz,.29,.045,16);
+ for(let i=0;i<10;i++){
+  const a=i*TAU/10;
+  if(i!==7&&i!==8)t.disk(silver,hx+.328*cos(a),roof+.108,hz+.328*sin(a),.022,.034,6);
+ }
+ t.rod(ink,[hx-.166,roof+.211,hz],[hx+.166,roof+.211,hz],.024,.024,6);
+ for(const s of sides)t.rod(iron,[hx+s*.139,roof+.136,hz],[hx+s*.162,roof+.205,hz],.026,.025,6);
+ t.rod(iron,[hx-.16,roof+.129,hz+.271],[hx+.16,roof+.129,hz+.271],.047,.047,8);
  t.box(ink,hx,roof+.139,hz-.299,.416,.184,.141,.038);
  t.box(glass,hx,roof+.14,hz-.373,.372,.112,.042);
- t.box(led,hx,roof+.168,hz-.397,.269,.033,.011);
+ t.box(0x328788,hx,roof+.15,hz-.397,.237,.063,.011);
  if(pilot){
-  t.armor(team,0,hz,[roof+.127,1.072,.91,.241],[roof+.286,.872,.768,.139],[roof+.554,.731,.584,.108]);
+  t.armor(paint,0,hz,[roof+.127,1.072,.91,.241],[roof+.286,.872,.768,.139],[roof+.554,.731,.584,.108]);
   t.box(glass,0,roof+.384,hz-.359,.631,.177,.119,.048);
   t.box(led,0,roof+.424,hz-.421,.482,.039,.024);
   t.box(iron,0,roof+.59,hz,.827,.088,.686,.141);
  }else if(!cradle){
   t.box(ink,.46,roof+.116,hz,.361,.253,.619,.044);
-  t.box(team,.46,roof+.276,hz,.372,.091,.664,.084);
-  t.box(led,.46,roof+.154,hz-.315,.244,.076,.022);
+  t.box(paint,.46,roof+.276,hz,.372,.091,.664,.084);
+  t.box(glass,.46,roof+.141,hz-.318,.334,.18,.034);
+  t.rod(iron,[.413,roof+.148,hz-.338],[.413,roof+.148,hz-.372],.086,.087,12);
+  t.rod(0x2c7172,[.413,roof+.148,hz-.372],[.413,roof+.148,hz-.38],.067,.062,12);
+  t.rod(0xae522c,[.562,roof+.151,hz-.338],[.562,roof+.151,hz-.362],.039,.039,8);
+  for(const s of sides){
+   t.box(iron,.46+.181*s,roof+.128,hz+.048,.044,.234,.091);
+   t.box(iron,.46+s*.103,roof+.33,hz+.11,.048,.032,.252);
+  }
  }
  const ax=-width*.356;
  t.disk(ink,ax,roof+.078,rear-.291,.086,.315);
+ for(let j=0;j<4;j++)t.disk(iron,ax,roof+.227+j*.033,rear-.27,.054,.02,8);
  t.rod(iron,[ax,roof+.093,rear-.289],[ax-.064,roof+1.017,rear-.096],.025,.013,5);
  t.rod(amber,[ax-.064,roof+1.017,rear-.096],[ax-.07,roof+1.09,rear-.08],.021,.021,5);
  if(bastion||grader){
@@ -457,7 +604,7 @@ function buildLauncher(g,team,paint,spec){
  const scale=big?1.27:slim?.76:1;
  tube(ink,-.114,.806,.336,.305);
  tube(paint,.36,1.011,.331,.27,10);
- tube(team,.848,1.042,.309,.301,10);
+ tube(iron,.848,1.042,.309,.301,16);
  tube(iron,1.04,3.183,.218*scale,.141*scale);
  tube(silver,1.127,1.628,.201*scale,.191*scale);
  for(const s of sides){
@@ -466,29 +613,45 @@ function buildLauncher(g,team,paint,spec){
  }
  if(gun==='rail'){
   for(const s of sides){
-   g.box(team,s*.206,.01,-2.415,.156,.271,2.125,.063);
-   g.box(led,s*.288,.041,-2.383,.016,.046,1.75);
+   g.box(paint,s*.206,.01,-2.415,.156,.271,2.125,.063);
+   g.box(ink,s*.288,.023,-2.383,.016,.101,1.91);
+   g.box(led,s*.299,.041,-2.383,.016,.024,1.75);
+   for(let j=0;j<5;j++)g.box(j<2?team:iron,s*.214,.01,-1.562-.413*j,.206,.303,.11,.024);
   }
  }else if(gun==='coil'){
   for(let j=0;j<7;j++){
    const start=1.54+j*.2;
-   tube(j%2?iron:team,start,start+.152,.321,.311);
-   tube(led,start+.156,start+.198,.241,.238);
+   tube(j===2||j===3?team:iron,start,start+.152,.321,.311);
+   tube(ink,start+.031,start+.062,.326,.326);
+   tube(led,start+.156,start+.187,.241,.238);
   }
  }else if(big){
   tube(paint,1.524,2.786,.33,.307);
   for(let j=0;j<4;j++)tube(j===3?gold:ink,1.576+j*.354,1.654+j*.354,.347,.347);
  }else{
   tube(ink,1.652,1.874,.223*scale,.236*scale);
-  tube(team,1.797,2.511,.221*scale,.197*scale);
+  tube(paint,1.797,2.511,.221*scale,.197*scale);
   tube(white,2.27,2.354,.214*scale,.209*scale);
-  tube(gold,2.824,2.927,.182*scale,.178*scale);
+  tube(team,2.355,2.511,.214*scale,.209*scale);
+  tube(ink,2.824,2.927,.182*scale,.178*scale);
  }
  const k=scale,d=3.7-.355*k;
- tube(ink,2.984-.06*k,3.67,.161*k,.145*k);
+ tube(ink,2.984-.06*k,d-.184*k,.161*k,.158*k);
  tube(team,d-.392*k,d-.199*k,.208*k,.216*k,12);
- g.part(silver,cage,0,0,-d,k);
- tube(soot,3.655,3.701,.149*k,.151*k,12);
+ g.part(iron,cage,0,0,-d,k);
+ tube(soot,d-.24*k,d-.17*k,.157*k,.149*k,12);
+ tube(0x060605,d-.174*k,3.7-.046*k,.154*k,.154*k,12);
+ tube(iron,1.487,1.572,.253*scale,.282*scale,18);
+ // Annular clamps, thermal sleeve and the bore sight cable.
+ for(const side of sides){
+  g.rod(iron,[side*.226,.024,-.38],[side*.226,.024,-1.37],.094,.083,12);
+  g.rod(iron,[side*.25,.06,-1.04],[side*.25,.06,-1.12],.112,.112,12);
+  g.rod(ink,[side*.20,.121,-1.069],[side*.176,.145,-1.754],.022,.025,6);
+ }
+ if(gun==='vent'||slim){
+  for(let j=0;j<5;j++)tube(iron,1.891+.065*j,1.916+.065*j,.226*k,.225*k,16);
+  tube(iron,2.53,2.584,.183*k,.182*k,16);
+ }
 }
 
 function outriggers(root,mat,team,spec){
@@ -541,7 +704,7 @@ function exhaust(root,spec){
 // Distant units keep their rotating and elevating silhouette, but drop
 // rivets, individual links and the other small parts that become subpixel.
 function distant(spec,team,paint,mat){
- const root=new T.Group(),h=new Batch(),g=new Batch();
+ const root=new T.Group(),h=new Batch(),g=new Batch(1.95);
  const L=spec.length,wheeled=spec.drive==='six'||spec.drive==='eight';
  h.armor(paint,0,0,[.31,2.24,2*L+.32,.31],[1.09,2.72,2*L+1,.41],[1.56,2.4,2*L+.28,.38]);
  for(const s of sides){
@@ -552,7 +715,7 @@ function distant(spec,team,paint,mat){
  }
  h.disk(ink,0,1.586,0,1.009,.33,12);
  h.bake(root,mat);
- const turret=new Batch();
+ const turret=new Batch(1.95);
  turret.armor(team,0,.117,[-.232,2.226,2.184,.31],[.007,2.633,2.521,.451],[.56,1.816,1.755,.398,.203]);
  turret.disk(paint,0,.678,.362,.527,.27,10);
  turret.box(ink,0,.156,1.319,1.024,.316,.278);
@@ -563,19 +726,20 @@ function distant(spec,team,paint,mat){
  return {root,top,barrel:g.bake(top,mat)};
 }
 
-export function makeVehicle(index=0,color=0xff772e,paint=0x748081,camo=false,heightAt){
- const spec=vehicles[index]||vehicles[0],team=color;
- paint=paint??0x748081;
+export function makeVehicle(index=0,color=0xff772e,paint=0x6a736d,camo=false,heightAt){
+ const spec=vehicles[index]||vehicles[0],team=rgb(color).clone().lerp(rgb(0x786151),.23).multiplyScalar(.87).getHex();
+ paint=paint??0x6a736d;
  const {mat,controls}=finish(camo);
  const root=new T.Group(),lod=new T.LOD(),near=new T.Group(),chassis=new T.Group();
  root.name=spec.name;root.rotation.order='YXZ';root.add(lod);near.add(chassis);
- const hull=new Batch(),turret=new Batch(),gun=new Batch();
+ const hull=new Batch(),turret=new Batch(1.95),gun=new Batch(1.95);
  const occlusion=underbody(root,spec,heightAt);
  const drive=runningGear(near,hull,mat,spec,paint,team);
  buildHull(hull,team,paint,spec);
  buildTurret(turret,team,paint,spec,index);
  buildLauncher(gun,team,paint,spec);
  fittings(turret,hull,team,paint,spec);
+ fieldKit(turret,hull,team,paint,spec,index);
  const pads=outriggers(chassis,mat,team,spec);
  const smoke=exhaust(chassis,spec);
  const top=new T.Group();chassis.add(top);
@@ -583,7 +747,7 @@ export function makeVehicle(index=0,color=0xff772e,paint=0x748081,camo=false,hei
  hull.bake(chassis,mat);turret.bake(top,mat);
  const slide=new T.Group();top.add(slide);
  const barrel=gun.bake(slide,mat);
- const panel=new Batch();
+ const panel=new Batch(1.61);
  const cover=spec.length-.431;
  panel.box(paint,0,0,-.279,1.586,.086,.532,.077);
  panel.box(team,0,.042,-.279,.283,.056,.528,.019);
@@ -592,10 +756,11 @@ export function makeVehicle(index=0,color=0xff772e,paint=0x748081,camo=false,hei
  door.position.set(0,1.61,cover);
  const sideskirts=[];
  for(const s of sides){
-  const fairing=new Batch(), x=spec.drive==='float'?1.969:spec.drive==='fan'?1.586:1.766;
-  fairing.armor(team,0,0,[-.178,.133,1.322,.057],[.084,.156,1.572,.067],[.152,.111,1.384,.048]);
-  fairing.box(ink,s*.077,-.047,0,.023,.14,.829);
-  for(let i=-2;i<=2;i++)fairing.box(silver,s*.094,-.047,.154*i,.021,.078,.041);
+  const fairing=new Batch(1.1), x=spec.drive==='float'?1.969:spec.drive==='fan'?1.586:1.766;
+  fairing.armor(paint,0,0,[-.178,.133,1.322,.057],[.084,.156,1.572,.067],[.152,.111,1.384,.048]);
+  fairing.box(ink,s*.077,-.01,0,.023,.203,.929);
+  for(let i=-3;i<=3;i++)fairing.box(iron,s*.096,-.01,.121*i,.033,.19,.053);
+  for(const j of sides)fairing.box(team,s*.078,-.003,.61*j,.034,.225,.086);
   const skirt=fairing.bake(chassis,mat);skirt.position.set(s*x,1.104,.069);
   if(spec.drive==='six'||spec.drive==='eight'){
    skirt.scale.set(.92,.68,.54);
@@ -614,7 +779,8 @@ export function makeVehicle(index=0,color=0xff772e,paint=0x748081,camo=false,hei
   const healthK=max(0,min(1,health));
   const damaged=1-healthK;
   controls.damage.value=damaged;
-  controls.repair.value=repair*(.72+.28*sin(time*15));
+  controls.repair.value=repair*(.8+.2*sin(time*15));
+  controls.scanY.value=(time*3.58)%3.8-.23;
   controls.power.value=healthK<=0?0:lights?1:.08;
   // Stabilized turret. Inverse bank and grade convert the world-level aim
   // into the local mount frame, so elevation stays true on a hillside.
@@ -624,10 +790,11 @@ export function makeVehicle(index=0,color=0xff772e,paint=0x748081,camo=false,hei
   far.barrel.rotation.x=slide.rotation.x=Math.asin(T.MathUtils.clamp(aim.y,-1,1));
   top.position.y=far.top.position.y=1.95;
   barrel.position.z=.428*recoil;
-  // Pitch the chassis around its upper bearing, keeping the pivot over
-  // the simulated center. Keep the road wheels close to the ground.
-  lod.position.set(0,1.95,0).applyEuler(euler);
-  lod.position.y=abs(roll)>1.6?-2.73:lod.position.y-1.95;
+  // The normal pivot is at the upper bearing. As the hull rolls over,
+  // shift smoothly toward its center so the recovery lift stays continuous.
+  const pivot=1.95-.585*T.MathUtils.smoothstep(abs(roll),.7,2.65);
+  lod.position.set(0,pivot,0).applyEuler(euler);
+  lod.position.y-=pivot;
   deployAmount+=(deploy-deployAmount)*min(1,dt*8);
   occlusion(near.visible,time,pitch,roll);
   if(!near.visible){prev=Infinity;return}
@@ -699,7 +866,7 @@ function fittings(t,h,team,paint,spec){
   t.armor(iron,X,nose,[eye-.151,.336,.287,.037],[eye,.464,.217,.068],[eye+.11,.422,.227,.062,.066]);
   t.box(ink,X,eye,nose-.109,.365,.144,.08,.036);
   t.box(glass,X,eye,nose-.151,.208,.11,.037);
-  t.box(s===1?led:amber,X,eye+.011,nose-.171,.183,.044,.012);
+  t.box(s===1?0x568e97:0xa54526,X,eye+.011,nose-.171,.183,.064,.012);
   for(const j of sides)t.box(silver,X+j*.147,eye,nose-.155,.026,.04,.018);
   const tip=pilot?-.318:dart?-.316:cradle?.05:-.394;
   if(!cradle){
@@ -727,13 +894,107 @@ function fittings(t,h,team,paint,spec){
   h.box(iron,cb,1.172,D+.075,.526,.035,.053);
   for(const j of sides)h.rod(iron,[cb+j*.244,1.173,D+.074],[cb+j*.244,.896,D+.164],.024,.024,5);
  }
- h.box(ink,0,1.118,-D-.027,.424,.229,.052,.025);
- crest(h,white,[0,1.125,-D-.056],[-.217,0,0],[0,.199,0]);
+ h.box(ink,0,1.116,-D-.086,.342,.217,.071,.025);
+ crest(h,white,[0,1.123,-D-.125],[-.217,0,0],[0,.199,0]);
  // Tie-down rails on the back deck.
  h.rod(iron,[-.422,.669,D+.097],[.422,.669,D+.097],.05,.05,8);
  for(const s of sides){
   h.box(ink,s*.352,.675,D+.03,.119,.214,.176,.038);
   h.box(silver,s*.352,.729,D+.119,.083,.038,.022);
+ }
+}
+
+// Sloped cheek inserts, smoke dischargers, tie-downs and field stowage.
+// Rigid pieces join the existing turret and deck draws and follow recoil.
+function fieldKit(t,h,team,paint,spec,index){
+ const {deck,drive,length:L}=spec;
+ const bastion=deck==='bastion',dart=deck==='dart',pilot=deck==='pilot',cradle=deck==='cradle';
+ const W=bastion?2.78:dart?1.86:cradle?2.18:2.37;
+ const H=bastion?.785:dart?.391:pilot?.661:cradle?.36:.551;
+ const rear=bastion?1.575:dart?.983:cradle?1.149:1.33;
+ const canvas=index%2?0x625947:0x625f49;
+ const D=L+.55;
+ for(const s of sides){
+  const X=s*W*.377;
+  if(!dart&&!cradle){
+   const length=bastion?2.57:pilot?1.836:2.248;
+   const front=-.086-length*.5;
+   // The contrasting front panel bends across two changes in slope.
+   t.armor(team,X,front,[-.154,.309,.131,.023,.093],[.051,.348,.14,.027,.008],
+    [H*.662,.362,.17,.022,.223],[H+.015,.294,.161,.02,.648]);
+   t.armor(paint,X,front,[.071,.349,.098,.026,.018],[H*.555,.348,.124,.024,.136]);
+   for(const j of sides){
+    const x=X+.292*j;
+    t.rod(iron,[x,.306,front+.322],[x-.051*j,H+.031,front+.767],.036,.034,6);
+   }
+   const forward=X+s*(bastion?.569:.401);
+   if(index!==6&&index!==16)for(let j=0;j<2;j++){
+    const z=front+.405+.276*j, panel=j?team:paint;
+    t.armor(ink,forward,z,[-.144,.103,.214,.03],[.069,.174,.271,.026],[H*.718,.094,.221,.034,.129]);
+    t.armor(panel,forward+s*.055,z,[-.094,.123,.246,.018],[.061,.161,.271,.021],[H*.666,.119,.232,.021,.127]);
+    t.rod(iron,[forward+s*.116,.054,z],[forward+s*.15,.054,z],.036,.036,6);
+   }
+   // Recessed louvres atop the outer casting.
+   t.box(ink,X,H+.101,.399,.236,.021,.222);
+   for(let j=-1;j<=1;j++)t.box(iron,X+.071*j,H+.114,.399,.034,.024,.21);
+  }else if(!cradle){
+   t.armor(team,X,-1.285,[.107,.301,.306,.036],[.148,.327,.219,.031,.067],[H+.005,.206,.151,.029,.903]);
+   t.armor(team,X+s*.283,-.673,[-.074,.095,.219,.019],[.12,.124,.261,.017],[.282,.06,.205,.019,.12]);
+  }else{
+   t.armor(team,X,-.58,[.111,.348,.427,.061],[.26,.342,.342,.042],[.717,.232,.156,.018,.269]);
+  }
+  // Pitched sets of three tubes on a common bracket. Keep the two heavy
+  // rocket pods, the survey rig and the grader's larger set unobstructed.
+  if(index!==6&&index!==16&&deck!=='grader'){
+   const x=X+s*(dart?.222:cradle?.24:bastion?.535:.324);
+   const z=dart?-.156:cradle?.088:-.076, y=H*(cradle?1:.658);
+   t.box(iron,x,y,z,.148,.126,.594,.042);
+   for(let j=-1;j<=1;j++){
+    const a=[x,y,z+j*.186],b=[x+s*(.183+.038*j),y+.257,z+j*.229-.132];
+    const p=q=>a.map((u,i)=>u+(b[i]-u)*q);
+    t.rod(ink,a,b,.093,.095,9);
+    t.rod(iron,p(.43),p(.86),.099,.099,9);
+    t.rod(paint,p(.89),p(1.04),.102,.101,9);
+    t.rod(soot,p(1.04),p(1.057),.079,.079,9);
+   }
+  }
+  if(drive==='track'||drive==='split'){
+   // Tool bins above the track return and tow cable along the fender.
+   const x=s*1.445, z=drive==='split'?.872:.583;
+   h.box(ink,x,1.379,z,.529,.091,.912,.037);
+   h.box(paint,x,1.475,z,.483,.213,.881,.057);
+   h.box(iron,x,1.579,z,.512,.051,.916,.061);
+   for(const j of sides){
+    h.box(ink,x+s*.241,1.509,z+j*.267,.042,.141,.073);
+    h.box(silver,x+s*.272,1.54,z+j*.268,.032,.031,.06);
+   }
+   const points=[[1.321,1.411,-D+.687],[1.562,1.432,-D+.798],[1.621,1.401,-D+1.094],
+    [1.612,1.398,-.448],[1.479,1.402,-.282],[1.251,1.478,-.169]];
+   let prev;
+   for(const p of points){
+    p[0]*=s;
+    if(prev)h.rod(iron,prev,p,.031,.031,6);
+    prev=p;
+   }
+   for(const v of [-D+1.167,-.76])h.box(ink,s*1.618,1.377,v,.129,.131,.069);
+  }
+  // External tow fittings at the rear.
+  const tx=s*.523;
+  h.rod(iron,[tx,1.302,D-.081],[tx,1.353,D+.115],.071,.077,8);
+  h.rod(iron,[tx,1.353,D+.115],[tx+s*.326,1.318,D+.122],.033,.033,6);
+  h.rod(iron,[tx+s*.326,1.318,D+.122],[tx+s*.326,1.261,D-.062],.033,.033,6);
+ }
+ // Rolled cover secured to the rear bustle with two canvas straps.
+ if(!cradle&&!dart){
+  const y=H+.077,z=rear+.044;
+  for(const s of sides){
+   t.box(iron,.433*s,y-.144,z-.038,.106,.254,.249,.028);
+   t.rod(canvas,[0,y,z],[s*.641,y+.015,z],.141,.129,12);
+   t.rod(0x433e30,[s*.638,y+.015,z],[s*.66,y+.015,z],.11,.108,12);
+   t.rod(canvas,[s*.66,y+.015,z],[s*.664,y+.015,z],.073,.072,12);
+   t.rod(0x352f28,[s*.393,y+.01,z],[s*.492,y+.01,z],.144,.146,12);
+   t.box(silver,s*.441,y+.026,z+.148,.073,.043,.017);
+  }
  }
 }
 
@@ -775,7 +1036,7 @@ function equipment(h,t,mat,top,index,team,paint,spec){
   for(const s of sides){
    const x=s*1.536;
    t.box(ink,x,.044,.117,.349,.412,1.658,.162);
-   t.armor(team,x,.189,[.128,.584,1.796,.16],[.608,.613,1.631,.193],[.883,.472,1.542,.139,.126]);
+   t.armor(paint,x,.189,[.128,.584,1.796,.16],[.608,.613,1.631,.193],[.883,.472,1.542,.139,.126]);
    for(const j of [-1,1]){
     t.rod(iron,[x+j*.124,.493,-.469],[x+j*.124,.493,-.739],.135,.122);
     t.rod(soot,[x+j*.124,.493,-.739],[x+j*.124,.493,-.757],.099,.098);
@@ -811,7 +1072,7 @@ function equipment(h,t,mat,top,index,team,paint,spec){
   }
  }
  if([9,17,19].includes(index)){
-  const dish=new Batch();
+  const dish=new Batch(3);
   const height=deck==='pilot'?1.593:1.127;
   t.rod(iron,[-.584,.28,.694],[-.584,height,.694],.078,.051);
   t.disk(ink,-.584,height,.694,.152,.157);
