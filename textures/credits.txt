@@ -1,0 +1,18 @@
+Terrain and sky photographs adapted from Poly Haven, CC0 1.0
+https://polyhaven.com/license
+https://creativecommons.org/publicdomain/zero/1.0/
+
+rocky_terrain_02.jpg   Rocky Terrain 02 by Amal Kumar
+https://polyhaven.com/a/rocky_terrain_02
+
+grass_path_3.jpg   Grass Path 3 by Rob Tuytel
+https://polyhaven.com/a/grass_path_3
+
+rock_face_03.jpg   Rock Face 03 by Dario Barresi and Rico Cilliers
+https://polyhaven.com/a/rock_face_03
+
+sky.jpg   Kloofendal 48d Partly Cloudy (Pure Sky) by Greg Zaal and Jarod Guest
+https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+
+The terrain maps are compressed diffuse images. The sky uses a resized
+tone-mapped panorama. All landscape geometry and shaders are generated in-game.

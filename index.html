@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#10171c">
+<title>ARTILLERY — Battle of Trajectories</title>
+<link rel="icon" href="./mark.svg">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<canvas id="world" aria-label="3D battlefield"></canvas>
+<div id="vignette"></div>
+<div id="home">
+ <main>
+  <div id="logo"><h1>ARTILLERY</h1><div class="sub"><i></i>Battle of Trajectories<i></i></div></div>
+  <nav>
+   <button class="mainBtn primary" data-do="quick"><span data-icon="target"></span> Quick Battle <span data-icon="chevs"></span></button>
+   <button class="mainBtn" data-do="custom"><span data-icon="sliders"></span> Custom Match <span data-icon="right"></span></button>
+   <button class="mainBtn" data-do="career"><span data-icon="trophy"></span> Career <span data-icon="right"></span></button>
+   <button class="mainBtn" data-do="editor"><span data-icon="layers"></span> Battlefield Editor <span data-icon="right"></span></button>
+  </nav>
+ </main>
+ <footer><button data-do="help"><span data-icon="help"></span> How to play</button><i></i><button data-do="records"><span data-icon="stats"></span> Records</button></footer>
+ <div id="showcase"><button class="sq" title="Previous vehicle" data-do="prev"><span data-icon="left"></span></button>
+  <button id="choice" data-do="garage"></button>
+  <button class="sq" title="Next vehicle" data-do="next"><span data-icon="right"></span></button>
+  <button class="sq" title="Customize vehicle" data-do="garage"><span data-icon="wrench"></span></button>
+ </div>
+</div>
+<div id="toolbar">
+ <button class="sq" id="sound" data-do="sound" title="Toggle sound"></button>
+ <button class="sq" data-do="settings" title="Settings"><span data-icon="settings"></span></button>
+ <button class="sq" data-do="full" title="Fullscreen"><span data-icon="full"></span></button>
+</div>
+<div id="labels" hidden></div>
+<div id="battle" hidden>
+ <div id="landing" hidden></div><div id="scope" hidden></div>
+ <div class="topgroup"><button class="sq" title="Pause (Esc)" data-do="pause"><span data-icon="pause"></span></button><div class="glass" id="objective"></div></div>
+ <div id="round" class="glass"></div>
+ <div id="rightgroup"><button class="sq" title="Cycle camera (C)" data-do="cam"><span data-icon="cam"></span></button><button class="sq" title="Tactical map (M)" data-do="map"><span data-icon="map"></span></button><button class="sq" data-do="help" title="Controls"><span data-icon="help"></span></button></div>
+ <button id="mini" data-do="map" title="Expand map (M)"><canvas width="360" height="360" id="radar"></canvas></button>
+ <div id="wind" class="glass"></div>
+ <div id="touch"></div>
+ <div id="console">
+  <button id="condition" class="glass" data-do="condition" title="Vehicle condition and team"></button>
+  <div id="controls" class="glass">
+    <div id="equipment"><button data-do="backammo" title="Previous (Q)"><span data-icon="left"></span></button><button data-do="arsenal" id="ammo"></button><button data-do="nextammo" title="Next (E)"><span data-icon="right"></span></button></div>
+    <div id="aim">
+      <label><span>Aim</span><button data-key="ArrowLeft">−</button><b id="az"></b><button data-key="ArrowRight">+</button></label>
+      <label><span>Elev.</span><button data-key="ArrowDown">−</button><b id="el"></b><button data-key="ArrowUp">+</button></label>
+    </div>
+    <div id="energy"><label for="power">Power <b id="powerValue"></b></label><input id="power" type="range" min="6" max="100" step=".25"></div>
+    <button class="primary" data-do="fire" id="fire"></button>
+  </div>
+  <div id="extras"></div>
+ </div>
+ <div id="prompt"></div>
+</div>
+<div id="edit" hidden></div>
+<div id="overlay" hidden><section id="dialog" role="dialog" aria-modal="true"></section></div>
+<div id="notice" hidden></div>
+<div id="load"><img src="mark.svg" width="65" height="65" alt=""><b>ARTILLERY</b><div id="loadText">Preparing terrain</div></div>
+<script type="module" src="./main.js"></script>
+</body></html>
